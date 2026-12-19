@@ -201,8 +201,18 @@ def _answer(*blocks):
     return stream_of(events + [ns(type="message_stop")])
 
 
+def test_claude_can_answer_directly_without_disabling_adaptive_thinking():
+    config.LLM_EXTRA_BODY = {"thinking": {"type": "adaptive"}}
+    config.CLAUDE_ALLOW_ADAPTIVE_SKIP = True
+    seen, create = _recording(result=_answer(("text", "收到")))
+    adapter = ClaudeAdapter(client=ns(messages=ns(create=create)))
+    assert run(adapter.run_round(HIST, None, _ignore)).content == "收到"
+    assert seen[0]["extra_body"]["thinking"]["type"] == "adaptive"
+
+
 def test_claude_reconnects_when_the_gateway_drops_thinking():
     # 线上：cpa 不时丢掉 thinking 参数，模型不思考就把「[Question] 在吗」、英文推理之类当正文吐出来
+    config.CLAUDE_ALLOW_ADAPTIVE_SKIP = False
     config.LLM_EXTRA_BODY = {"thinking": {"type": "adaptive"}}
     bad = lambda: _answer(("text", "哥 (@x, id 1) [Question] 在吗"))  # noqa: E731
     streams = [bad(), bad(), _answer(("thinking", "想想"), ("text", "在，说事"))]

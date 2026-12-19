@@ -103,6 +103,7 @@ LLM_TEMPERATURE = _opt_float("LLM_TEMPERATURE")
 LLM_TOP_P = _opt_float("LLM_TOP_P")
 # 厂商私有参数（thinking、reasoning_effort 等），OpenAI 兼容/Responses/Claude 原样透传，Gemini 原生忽略
 LLM_EXTRA_BODY = _opt_json_obj("LLM_EXTRA_BODY")
+CLAUDE_ALLOW_ADAPTIVE_SKIP = _bool("CLAUDE_ALLOW_ADAPTIVE_SKIP", False)
 # 很多部署方式写不了真正的换行，所以字面的 \n 一律当换行；None 表示未设置，用内置提示词
 _system_prompt = os.getenv("SYSTEM_PROMPT")
 SYSTEM_PROMPT_OVERRIDE = None if _system_prompt is None else _system_prompt.replace("\\n", "\n")

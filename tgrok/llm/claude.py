@@ -64,14 +64,17 @@ class ClaudeAdapter(BaseAdapter):
             return True
         return super()._degrade(e, kind, opts)
 
-    def _wants_thinking(self) -> bool:
+    def _requires_thinking_block(self) -> bool:
         thinking = (self.endpoint.extra_body or {}).get("thinking") if self.extra_body_supported else None
-        return isinstance(thinking, dict) and thinking.get("type") not in (None, "disabled")
+        mode = thinking.get("type") if isinstance(thinking, dict) else None
+        if mode == "adaptive":
+            return not config.CLAUDE_ALLOW_ADAPTIVE_SKIP
+        return mode not in (None, "disabled")
 
     async def _round(self, history: list[dict], tools: list[dict] | None, on_text) -> RoundResult:
         # 有的网关（cpa）不时悄悄丢掉 thinking 参数，模型不思考就直接出字，常把提示词碎片、说话人标签或
         # 英文推理当正文吐出来。这种流第一个块就认得出，那时还没有字交给 on_text：断开重发。
-        require = self._wants_thinking()
+        require = self._requires_thinking_block()
         for attempt in range(1, THINKING_ATTEMPTS + 1):
             stream = await self._create_stream(history, tools)
             try:

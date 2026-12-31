@@ -17,6 +17,7 @@ from tgrok import captions, chat, config, handlers, listen, media, tg_auth, tool
 from tgrok.i18n import t
 from tgrok.llm import RoundResult
 from tgrok.llm import gemini as llm_gemini
+from tgrok.llm import responses
 from tgrok.memory import store
 
 CHAT = -100  # 和 FakeMsg 的 chat_id 一致：工具按（聊天, media_id）取媒体
@@ -163,6 +164,9 @@ def test_listen_decodes_sound_and_frames_across_the_whole_clip():
                    for _, jpeg in (shots[0], shots[-1]))
     assert first[0] > 150 > first[2] and last[2] > 150 > last[0]  # 前半红、后半蓝
     assert listen.pcm(_clip(sound=False)) is None
+    sound, cut = listen.ogg(clip)
+    assert abs(len(listen.pcm(sound)) / listen.SAMPLE_RATE - 4) < 0.3 and not cut
+    assert listen.ogg(_clip(sound=False)) == (b"", False)
 
 
 @pytest.fixture
@@ -172,8 +176,8 @@ def local(monkeypatch):
     heard = {"speech": [[0, "周五晚上"], [3, "八点开黑"]], "cut": False, "audio": True, "frames": []}
     shown = []
 
-    async def fake_listen(data):
-        return heard
+    async def fake_listen(data, whisper=""):
+        return {**heard, "sound": ""} if whisper else {**heard, "speech": [], "sound": "T2dn"}
 
     class Vision:
         model = "cheap-vision"
@@ -205,6 +209,41 @@ def test_voice_and_video_are_understood_without_gemini(local):
     prompt, *images = shown[0]
     assert "他们在干嘛" in prompt["text"] and "1s, 5s" in prompt["text"] and "八点开黑" in prompt["text"]
     assert [i["image_url"]["url"][-4:] for i in images] == ["AAAA", "BBBB"]
+
+
+def test_audio_model_gets_sound_and_frames_and_local_transcription_steps_in(local, monkeypatch):
+    # 线上：网关一度不报错、悄悄丢掉音频，模型只能回答没收到
+    heard, shown = local
+    heard["frames"] = [[1, "AAAA"], [5, "BBBB"]]
+    config.AUDIO_MODEL = "ears"
+    sent, replies = [], ["他说三瓶可乐，背景在放歌", "NO_AUDIO", RuntimeError("502")]
+
+    class Ears:
+        model = "ears"
+
+        async def run_round(self, history, tools_, on_text):
+            sent.append(history)
+            reply = replies.pop(0)
+            if isinstance(reply, Exception):
+                raise reply
+            return RoundResult(content=reply)
+
+    monkeypatch.setattr(viewer, "_adapter", Ears())
+
+    def look():
+        return run(viewer.look(b"x", "video/mp4", "视频（8 秒）", "带几瓶"))
+
+    assert look() == "他说三瓶可乐，背景在放歌" and not shown
+    parts = responses.to_responses_input(sent[0])[1][0]["content"]
+    assert "带几瓶" in parts[0]["text"] and "1s, 5s" in parts[0]["text"]
+    assert parts[1] == {"type": "input_audio", "audio_url": "data:audio/ogg;base64,T2dn"}
+    assert [p["image_url"][-4:] for p in parts[2:]] == ["AAAA", "BBBB"]
+    for _ in range(2):  # 音频没送到、接口报错
+        assert "八点开黑" in look()
+    config.WHISPER_MODEL = ""
+    replies.append("NO_AUDIO")
+    with pytest.raises(RuntimeError):
+        look()
 
 
 def test_a_listener_that_never_finishes_is_killed(monkeypatch):

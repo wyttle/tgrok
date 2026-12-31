@@ -292,6 +292,8 @@ STRINGS = {
             "- 声音：背景音乐、音效、语气和情绪\n"
             "只写实际看到、听到的；听不清、看不清就明说，不要猜测出处或真假。"
         ),
+        "hear_sound": "附上的音频是这段内容的完整声音。如果你没有收到音频，只回复 {none}，别的都不要写。",
+        "hear_frames": "附上的图片是按时间先后均匀截的画面，分别在 {when}；帧与帧之间的动作看不到，不要猜。",
         "watch_speech": "说话内容（机器转写，同音字和专有名词可能有错）：",
         "watch_speech_cut": "（太长，后面的没有听完）",
         "watch_no_speech": "（没有听出说话；背景音乐和音效分辨不了）",
@@ -848,6 +850,10 @@ STRINGS = {
             "Only describe what you actually see and hear; say so when something is unclear, and don't guess "
             "where it's from or whether it's real."
         ),
+        "hear_sound": "The attached audio is the complete sound. If you received no audio, reply with only {none} and "
+                      "nothing else.",
+        "hear_frames": "The attached images are evenly spaced frames in time order, at {when}; motion between them is "
+                       "not visible, so don't guess it.",
         "watch_speech": "What is said (machine transcript; similar-sounding words and names may be wrong):",
         "watch_speech_cut": "(too long; the rest was not listened to)",
         "watch_no_speech": "(no speech was detected; music and sound effects can't be told apart)",

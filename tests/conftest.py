@@ -19,6 +19,7 @@ os.environ.update({
     "GEMINI_SEARCH_MODEL": "",
     "GEMINI_MEDIA_MODEL": "",
     "IMAGE_CAPTION_MODEL": "",
+    "AUDIO_MODEL": "",
     "WHISPER_MODEL": "",
     "GEMINI_HELPER_MODEL": "",
     "SEARCH_PROVIDER": "",

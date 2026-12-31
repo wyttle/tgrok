@@ -89,7 +89,7 @@ def responses_tools(tools: list[dict]) -> list[dict]:
 def to_responses_input(history: list[dict], keep_reasoning: bool = True) -> tuple[str, list[dict]]:
     """OpenAI chat 格式历史 → Responses 的 (instructions, input 条目)。
 
-    system 抽成 instructions；多模态图片转 input_image；assistant 的 tool_calls 还原为
+    system 抽成 instructions；图片转 input_image，声音转 input_audio；assistant 的 tool_calls 还原为
     function_call 条目（不带条目 id，避免要求服务端存有对应推理条目），其前置推理条目
     从 extra_content 取回；tool 结果转 function_call_output。
     """
@@ -127,6 +127,10 @@ def to_responses_input(history: list[dict], keep_reasoning: bool = True) -> tupl
                     url = (p.get("image_url") or {}).get("url", "")
                     if url:
                         parts.append({"type": "input_image", "image_url": url})
+                elif p.get("type") == "input_audio":
+                    audio = p["input_audio"]
+                    parts.append({"type": "input_audio",
+                                  "audio_url": f"data:audio/{audio['format']};base64,{audio['data']}"})
             if parts:
                 items.append({"role": role, "content": parts})
     return instructions, items

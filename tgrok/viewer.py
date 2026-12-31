@@ -1,7 +1,8 @@
-"""看/听媒体，转述成文字：watch_media 工具、后台预读和 X 视频共用。两种办法：
+"""看/听媒体，转述成文字：watch_media 工具、后台预读和 X 视频共用。按顺序用配了的第一种：
 
 - GEMINI_MEDIA_MODEL：整段交给 Gemini。
-- WHISPER_MODEL（没配 Gemini 时用）：说话在本机转写，画面截几帧交给快读模型（IMAGE_CAPTION_MODEL）看，见 listen。
+- AUDIO_MODEL：抽出声音、截几帧画面，一起交给能听声音的模型（如 gpt-6.3-astra）。
+- WHISPER_MODEL：说话在本机转写，画面截几帧交给快读模型（IMAGE_CAPTION_MODEL）看。也是 AUDIO_MODEL 失败时的后备。
 
 后台预读：群里一出现视频、语音等就先完整转述一遍，按 Telegram 的 file_unique_id 缓存。
 有人问到时转述多半已经好了，直接放进提问里，主模型不用再调工具、多等一轮；还没好时工具接着等这一份，
@@ -22,7 +23,9 @@ from .i18n import t
 
 logger = logging.getLogger(__name__)
 
-TIMEOUT = 120  # 下载加处理的总时长上限（秒）；本机转写排队的时间不算
+TIMEOUT = 120  # 下载、处理各自的时长上限（秒）；本机转写排队的时间不算
+HEAR_SECONDS = 90  # AUDIO_MODEL 的时长上限，超过就换本机转写
+NO_AUDIO = "NO_AUDIO"  # 声音没送到时模型的回答：有的网关不报错，悄悄把音频丢掉
 LISTEN_SECONDS = 75  # 本机转写最多花多久，没听完的部分注明
 RESULT_CHARS = 6000  # 一份转述的长度上限
 MAX_OUTPUT_TOKENS = 8192  # 思考型 Gemini 的思考也算在里面，给少了正文会被截断
@@ -35,14 +38,15 @@ _jobs: "OrderedDict[str, asyncio.Task]" = OrderedDict()
 _used: set[str] = set()  # 转述已经交给过主模型的媒体：之后的 watch_media 按具体问题重新看
 _slots: tuple[asyncio.AbstractEventLoop, asyncio.Semaphore] | None = None
 _listening: tuple[asyncio.AbstractEventLoop, asyncio.Lock] | None = None
+_adapter = None  # AUDIO_MODEL 的适配器
 
 
 def enabled() -> bool:
-    return bool(config.GEMINI_MEDIA_MODEL or config.WHISPER_MODEL)
+    return bool(config.GEMINI_MEDIA_MODEL or config.AUDIO_MODEL or config.WHISPER_MODEL)
 
 
 def model_name() -> str:
-    return config.GEMINI_MEDIA_MODEL or f"whisper-{config.WHISPER_MODEL}"
+    return config.GEMINI_MEDIA_MODEL or config.AUDIO_MODEL or f"whisper-{config.WHISPER_MODEL}"
 
 
 def _listen_lock() -> asyncio.Lock:
@@ -78,11 +82,11 @@ async def _generate(**kwargs):
     return resp
 
 
-async def _listen(data: bytes) -> dict:
-    """在子进程里转写说话、截取画面（见 listen）；被取消或超时时杀掉它。"""
+async def _listen(data: bytes, whisper: str = "") -> dict:
+    """在子进程里截取画面，并抽出声音或（给了 whisper 模型时）转写说话，见 listen；被取消或超时时杀掉它。"""
     env = {**os.environ, "HF_HOME": os.environ.get("HF_HOME") or str(config.WHISPER_DIR)}
     proc = await asyncio.create_subprocess_exec(
-        sys.executable, "-m", "tgrok.listen", config.WHISPER_MODEL, str(LISTEN_SECONDS), env=env,
+        sys.executable, "-m", "tgrok.listen", whisper, str(LISTEN_SECONDS), env=env,
         cwd=config.ROOT, stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
     try:
         out, err = await proc.communicate(data)
@@ -95,14 +99,54 @@ async def _listen(data: bytes) -> dict:
     return json.loads(out)
 
 
-async def _look_locally(data: bytes, mime: str, what: str, question: str) -> str:
-    from . import captions, media
+async def _hear(data: bytes, what: str, question: str) -> str:
+    """把声音和截图一起交给 AUDIO_MODEL；没有声音时只看画面。声音没送到就抛错。"""
+    global _adapter
+    from . import llm
 
-    if mime.startswith("image/"):
-        return await captions.look([media.to_data_url(data, mime)], question) if captions.available() else ""
-    t0 = time.monotonic()
     heard = await _listen(data)
-    usage.record("media", model_name(), 0, 0, time.monotonic() - t0)
+    if not heard["sound"]:
+        return await _account(heard, what, question)
+    if _adapter is None:
+        _adapter = llm.make_adapter(config.audio_endpoint())
+    ask = [t("watch_question", question=question), t("hear_sound", none=NO_AUDIO)]
+    if heard["frames"]:
+        ask.append(t("hear_frames", when=", ".join(f"{at}s" for at, _ in heard["frames"])))
+    content = [{"type": "text", "text": "\n".join(ask)},
+               {"type": "input_audio", "input_audio": {"data": heard["sound"], "format": "ogg"}}]
+    content += [{"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{jpeg}"}}
+                for _, jpeg in heard["frames"]]
+
+    async def ignore(_):
+        pass
+
+    t0 = time.monotonic()
+    try:
+        result = await _adapter.run_round([{"role": "system", "content": t("watch_viewer_prompt", what=what)},
+                                           {"role": "user", "content": content}], None, ignore)
+    except BaseException:
+        usage.record("media", _adapter.model, 0, 0, time.monotonic() - t0, ok=False)
+        raise
+    text = result.content.strip()
+    ok = bool(text) and NO_AUDIO not in text[:40]
+    usage.record("media", _adapter.model, result.usage.input, result.usage.output, time.monotonic() - t0, ok=ok)
+    if not ok:
+        raise RuntimeError("audio did not reach the model" if text else "empty reply")
+    return text[:RESULT_CHARS] + ("\n" + t("watch_speech_cut") if heard["cut"] else "")
+
+
+async def _transcribe(data: bytes, what: str, question: str) -> str:
+    async with _listen_lock(), asyncio.timeout(TIMEOUT):
+        t0 = time.monotonic()
+        heard = await _listen(data, config.WHISPER_MODEL)
+        usage.record("media", f"whisper-{config.WHISPER_MODEL}", 0, 0, time.monotonic() - t0)
+        return await _account(heard, what, question)
+
+
+async def _account(heard: dict, what: str, question: str) -> str:
+    """本机转写的说话加上快读模型看到的画面，写成一份转述。"""
+    from . import captions
+
     speech = "\n".join(f"[{at}s] {text}" for at, text in heard["speech"])
     parts = []
     if speech:
@@ -122,30 +166,39 @@ async def _look_locally(data: bytes, mime: str, what: str, question: str) -> str
 
 async def look(data: bytes, mime: str, what: str, question: str) -> str:
     """看/听这段媒体，按问题转述；空回复返回空串。"""
-    if not config.GEMINI_MEDIA_MODEL:
-        return await _look_locally(data, mime, what, question)
-    from .llm import gemini as llm_gemini
+    if config.GEMINI_MEDIA_MODEL:
+        from .llm import gemini as llm_gemini
 
-    g = llm_gemini.gtypes
-    resp = await _generate(
-        contents=[g.Part.from_bytes(data=data, mime_type=mime), t("watch_question", question=question)],
-        config=g.GenerateContentConfig(system_instruction=t("watch_viewer_prompt", what=what),
-                                       max_output_tokens=MAX_OUTPUT_TOKENS),
-    )
-    return (getattr(resp, "text", None) or "").strip()[:RESULT_CHARS]
+        g = llm_gemini.gtypes
+        async with asyncio.timeout(TIMEOUT):
+            resp = await _generate(
+                contents=[g.Part.from_bytes(data=data, mime_type=mime), t("watch_question", question=question)],
+                config=g.GenerateContentConfig(system_instruction=t("watch_viewer_prompt", what=what),
+                                               max_output_tokens=MAX_OUTPUT_TOKENS),
+            )
+        return (getattr(resp, "text", None) or "").strip()[:RESULT_CHARS]
+    if mime.startswith("image/"):
+        from . import captions, media
+
+        if not captions.available():
+            return ""
+        async with asyncio.timeout(TIMEOUT):
+            return await captions.look([media.to_data_url(data, mime)], question)
+    if config.AUDIO_MODEL:
+        try:
+            async with asyncio.timeout(HEAR_SECONDS):
+                return await _hear(data, what, question)
+        except Exception as e:
+            if not config.WHISPER_MODEL:
+                raise
+            logger.warning("%s 没听成（%s），改用本机转写：%s: %.200s", config.AUDIO_MODEL, what, type(e).__name__, e)
+    return await _transcribe(data, what, question)
 
 
 async def look_at(fetch: Fetch, what: str, question: str) -> str:
-    async def run() -> str:
-        async with asyncio.timeout(TIMEOUT):
-            data, mime = await fetch()
-            return await look(data, mime, what, question)
-
-    if config.GEMINI_MEDIA_MODEL:
-        return await run()
-    async with _listen_lock():
-        return await run()
-
+    async with asyncio.timeout(TIMEOUT):
+        data, mime = await fetch()
+    return await look(data, mime, what, question)
 
 
 async def check(data: bytes, mime: str, question: str) -> bool | None:
@@ -220,6 +273,8 @@ def used(uid: str) -> bool:
 
 
 def clear() -> None:
+    global _adapter
+    _adapter = None
     for job in _jobs.values():
         job.cancel()
     _jobs.clear()

@@ -118,8 +118,13 @@ GEMINI_SEARCH_COOLDOWN = 600.0  # grounding 配额超限（429）后改用普通
 # 看媒体：视频、GIF、语音、音频（没开视觉时也包括图片）由主模型调用 watch_media 交给这个 Gemini 模型看/听，
 # 转述给主模型；留空关闭。同样用 GEMINI_BASE_URL / GEMINI_API_KEY
 GEMINI_MEDIA_MODEL = _str("GEMINI_MEDIA_MODEL")
-# 没有 Gemini 时的替代：说话用本机的 faster-whisper 转写（填模型名，如 small），画面截几帧交给 IMAGE_CAPTION_MODEL 看。
-# 配了 GEMINI_MEDIA_MODEL 就不用它。模型第一次用时下载，默认放在白名单文件旁的 whisper/
+# 没有 Gemini 时：能听声音的模型（如 gpt-6.3-astra，走 Responses），声音和截图一起交给它；端点见 audio_endpoint
+AUDIO_MODEL = _str("AUDIO_MODEL")
+AUDIO_BASE_URL = _url("AUDIO_BASE_URL")
+AUDIO_API_KEY = _str("AUDIO_API_KEY")
+AUDIO_EXTRA_BODY = _opt_json_obj("AUDIO_EXTRA_BODY")  # 如 {"reasoning":{"effort":"low"}}
+# 前两个都没配、或者 AUDIO_MODEL 失败时：说话用本机的 faster-whisper 转写（填模型名，如 small），画面截几帧交给
+# IMAGE_CAPTION_MODEL 看。模型第一次用时下载，默认放在白名单文件旁的 whisper/
 WHISPER_MODEL = _str("WHISPER_MODEL")
 
 # ---- 备用模型 ----
@@ -212,6 +217,13 @@ def caption_endpoint() -> LLMEndpoint | None:
     key = IMAGE_CAPTION_API_KEY or LLM_FALLBACK_API_KEY or LLM_API_KEY
     protocol = IMAGE_CAPTION_PROTOCOL or LLM_FALLBACK_PROTOCOL or LLM_PROTOCOL
     return _endpoint(protocol, IMAGE_CAPTION_MODEL, base, key, IMAGE_CAPTION_EXTRA_BODY, base, key)
+
+
+def audio_endpoint() -> LLMEndpoint:
+    """AUDIO_MODEL 的端点；地址、key 留空沿用备用模型的，再没有就沿用主模型的。"""
+    base = AUDIO_BASE_URL or LLM_FALLBACK_BASE_URL or LLM_BASE_URL
+    key = AUDIO_API_KEY or LLM_FALLBACK_API_KEY or LLM_API_KEY
+    return _endpoint("responses", AUDIO_MODEL, base, key, AUDIO_EXTRA_BODY, "", "")
 
 
 # ---- 生成图片 ----

@@ -1,6 +1,7 @@
-"""本地看/听媒体的子进程：python -m tgrok.listen 模型 秒数，从标准输入读文件，往标准输出写 JSON。
+"""本地拆解媒体的子进程：python -m tgrok.listen 模型 秒数，从标准输入读文件，往标准输出写 JSON。
 
-用 faster-whisper 把说话转成文字，再从视频里均匀截几帧。单独起进程：模型占几百 MB 内存，用完就还；卡住了能直接杀掉。
+从视频里均匀截几帧；声音在模型留空时抽出来压成 ogg，否则用 faster-whisper 把说话转成文字。
+单独起进程：模型占几百 MB 内存，用完就还；卡住了能直接杀掉。
 由 viewer 调用，不导入 bot 的其他模块。
 """
 
@@ -36,6 +37,28 @@ def pcm(data: bytes):
                 break
         chunks += [part.to_ndarray() for part in resampler.resample(None)]
     return np.concatenate(chunks, axis=1)[0].astype(np.float32) / 32768 if chunks else None
+
+
+def ogg(data: bytes) -> tuple[bytes, bool]:
+    """音轨压成单声道 Opus（各种来源统一成一种格式，也小），返回（内容, 是否太长被截掉）；没有音轨返回空。"""
+    out, samples, rate = io.BytesIO(), 0, 48000
+    with av.open(io.BytesIO(data)) as container:
+        if not container.streams.audio:
+            return b"", False
+        resampler = av.AudioResampler(format="s16", layout="mono", rate=rate)
+        with av.open(out, "w", format="ogg") as box:
+            stream = box.add_stream("libopus", rate=rate, layout="mono")
+            stream.codec_context.bit_rate = 48000
+            for frame in container.decode(audio=0):
+                for part in resampler.resample(frame):
+                    box.mux(stream.encode(part))
+                    samples += part.samples
+                if samples >= MAX_AUDIO_SECONDS * rate:
+                    break
+            for part in resampler.resample(None):
+                box.mux(stream.encode(part))
+            box.mux(stream.encode(None))
+    return (out.getvalue() if samples else b""), samples >= MAX_AUDIO_SECONDS * rate
 
 
 def frames(data: bytes) -> list[tuple[int, str]]:
@@ -78,10 +101,17 @@ def transcribe(audio, model: str, budget: float) -> tuple[list[tuple[int, str]],
 def main() -> None:
     if hasattr(os, "nice"):
         os.nice(10)  # 让着 bot 和同机的其他服务
-    data = sys.stdin.buffer.read()
-    audio = pcm(data)
-    speech, cut = transcribe(audio, sys.argv[1], float(sys.argv[2])) if audio is not None else ([], False)
-    json.dump({"speech": speech, "cut": cut, "audio": audio is not None, "frames": frames(data)}, sys.stdout)
+    data, model = sys.stdin.buffer.read(), sys.argv[1]
+    out = {"speech": [], "sound": "", "cut": False, "frames": frames(data)}
+    if model:
+        audio = pcm(data)
+        out["audio"] = audio is not None
+        if audio is not None:
+            out["speech"], out["cut"] = transcribe(audio, model, float(sys.argv[2]))
+    else:
+        sound, out["cut"] = ogg(data)
+        out["audio"], out["sound"] = bool(sound), base64.b64encode(sound).decode()
+    json.dump(out, sys.stdout)
 
 
 if __name__ == "__main__":

@@ -4,15 +4,13 @@ import asyncio
 import html
 import ipaddress
 import logging
-import multiprocessing
-import os
 import re
 import time
 from urllib.parse import urljoin, urlparse
 
 import httpx
 
-from . import config, llm, logs, usage
+from . import config, llm, logs, procs, usage
 from .i18n import t
 
 logger = logging.getLogger(__name__)
@@ -27,8 +25,7 @@ class WebError(Exception):
 # 进程常驻，不显式关闭；超时在每次请求上单独指定。
 _http = httpx.AsyncClient(follow_redirects=True)
 
-# 在父进程启动时（单线程阶段）预热导入：fork 出的提取子进程不再走导入机制。
-# 运行期 fork 时若其他线程恰好持有 import 锁，子进程内再 import 会永久死锁。
+# 在启动时导入：正文提取在 fork 出的子进程里跑（见 procs.run_killable）
 try:
     import trafilatura
 except ImportError:
@@ -299,53 +296,13 @@ def _extract_html_text(page: str) -> tuple[str, str]:
     return title, text.strip()
 
 
-def _extract_worker(page: str, conn) -> None:
-    # fork 复制了父进程的锁状态：立刻禁用 logging，避免在可能已死锁的日志锁上挂起
-    logging.disable(logging.CRITICAL)
-    try:
-        title, text = _extract_html_text(page)
-        # 必须在子进程内截断：管道缓冲区只有 64KB，发大文本会写阻塞，
-        # 而父进程在等子进程退出后才读 → 互等死锁（multiprocessing 经典陷阱）
-        conn.send((title[:500], text[: config.FETCH_CHAR_LIMIT + 200]))
-    except Exception:
-        try:
-            conn.send(("", ""))
-        except Exception:
-            pass
-    finally:
-        conn.close()
+def _extract_page(page: str) -> tuple[str, str]:
+    """子进程里跑的正文提取：截到用得上的长度再传回来。"""
+    title, text = _extract_html_text(page)
+    return title[:500], text[: config.FETCH_CHAR_LIMIT + 200]
 
 
 EXTRACT_TIMEOUT = 10.0  # 正文提取的看门狗秒数，超时强杀提取进程
-
-
-def _extract_in_process(page: str, timeout: float) -> tuple[str, str] | None:
-    """在独立进程里跑正文提取，超时 terminate。
-
-    提取是 CPU 密集的纯 Python/lxml 工作，放线程里会长时间占住 GIL、饿死事件循环
-    （LLM 流没人消费、Telegram 轮询停摆）；独立进程不共享 GIL 且可强杀。
-    先 poll+recv 再收尸，避免「子进程写管道阻塞 vs 父进程 join 等退出」互等。
-    本函数本身阻塞，调用方需套 asyncio.to_thread——babysit 进程的线程只在
-    poll/join 上休眠，不占 GIL。
-    """
-    ctx = multiprocessing.get_context("fork" if os.name == "posix" else "spawn")
-    recv_conn, send_conn = ctx.Pipe(duplex=False)
-    proc = ctx.Process(target=_extract_worker, args=(page, send_conn), daemon=True)
-    proc.start()
-    send_conn.close()  # 关闭父进程持有的写端，EOF 语义才正确
-    try:
-        result = recv_conn.recv() if recv_conn.poll(timeout) else None
-    except (EOFError, OSError):
-        result = None
-    finally:
-        recv_conn.close()
-    if proc.is_alive():
-        proc.terminate()
-        proc.join(1)
-        if proc.is_alive():
-            proc.kill()
-    proc.join(1)
-    return result
 
 
 async def _fetch_local(url: str) -> tuple[str | None, str]:
@@ -368,9 +325,9 @@ async def _fetch_local(url: str) -> tuple[str | None, str]:
     raw = resp.text[:200_000]  # 粗截超大页面，再做正文提取
     is_html = "html" in ctype or "<html" in raw[:2000].lower()
     if is_html:
-        extracted = await asyncio.to_thread(_extract_in_process, raw, EXTRACT_TIMEOUT)
+        extracted = await asyncio.to_thread(procs.run_killable, _extract_page, raw, EXTRACT_TIMEOUT)
         if extracted is None:
-            logger.warning("正文提取超时（%.0fs 强杀），回退简易提取: %s", EXTRACT_TIMEOUT, url)
+            logger.warning("正文提取出错或超时（%.0fs 强杀），回退简易提取: %s", EXTRACT_TIMEOUT, url)
             title, text = _html_to_text(raw)
             text = text.strip()
         else:

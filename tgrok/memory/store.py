@@ -116,6 +116,13 @@ def search_messages(chat_id: int, query: str = "", user_id: int | None = None, s
     return list(reversed(_messages(rows)))
 
 
+def messages_between(chat_id: int, start: float, end: float) -> list[Message]:
+    """一段时间里的全部记录，按时间正序。"""
+    rows = db().execute("SELECT * FROM messages WHERE chat_id = ? AND ts >= ? AND ts < ? ORDER BY ts, id",
+                        (chat_id, start, end)).fetchall()
+    return _messages(rows)
+
+
 def messages_after(chat_id: int, after_id: int, limit: int) -> list[Message]:
     rows = db().execute("SELECT * FROM messages WHERE chat_id = ? AND id > ? ORDER BY id LIMIT ?",
                         (chat_id, after_id, limit)).fetchall()

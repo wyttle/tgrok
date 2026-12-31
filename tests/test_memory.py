@@ -1,6 +1,7 @@
 """长期记忆：精选条目（增改删、容量、到期）、注入、原始记录检索、后台整理、旁听、遗忘和旧数据迁移。"""
 
 import json
+import re
 import time
 from datetime import datetime, timedelta
 
@@ -179,6 +180,54 @@ def test_recall_finds_messages_by_keyword_person_and_time():
     by_person = _recall(user_id=6)
     assert by_person.summary == "2 条记录" and "猫又打翻" in by_person.content.splitlines()[-1]
     assert _recall(query="不存在的说法").summary == "0 条记录"
+
+
+def _chat_log(chat_id=CHAT, **args):
+    return run(tools.REGISTRY["read_chat_log"].run(args, chat_id))
+
+
+def _at(text):
+    return datetime.fromisoformat(text).replace(tzinfo=config.BOT_TZ).timestamp()
+
+
+def test_chat_log_reads_a_period_in_order_and_only_that_period():
+    config.MEMORY_OBSERVE_CHATS = {CHAT}
+    for when, uid, who, kind, text in (
+            ("2026-03-01 23:59", 5, "阿强（id 5）", "chat", "前一天的"),
+            ("2026-03-02 09:00", 5, "阿强（id 5）", "chat", "早"),
+            ("2026-03-02 09:01", 5, "阿强（id 5）", "chat", "周末去爬山吗"),
+            ("2026-03-02 09:02", 6, "小李（id 6）", "chat", "去"),
+            ("2026-03-02 23:59", 5, "", "reply", "记得带水"),
+            ("2026-03-03 00:00", 6, "小李（id 6）", "chat", "后一天的")):
+        store.add_message(CHAT, uid, who, kind, text, _at(when))
+    store.add_message(-200, 5, "阿强（id 5）", "chat", "别的群", _at("2026-03-02 10:00"))
+    out = _chat_log(start="2026-03-02", end="2026-03-02")
+    assert out.summary == "4 条记录" and "没开旁听" not in out.content
+    assert out.content.splitlines()[1:] == [
+        "== 2026-03-02 星期一 ==", "[09:00] 阿强（id 5）：早", "  周末去爬山吗", "[09:02] 小李（id 6）：去", "[23:59] 你：记得带水"]
+    assert _chat_log(start="2026-03-02 09:02", end="2026-03-02 10:00").summary == "1 条记录"
+
+
+def test_chat_log_pages_cover_everything_once():
+    base = _at("2026-03-02 08:00")
+    for i in range(900):
+        store.add_message(CHAT, i % 2, f"人{i % 2}（id {i % 2}）", "chat", f"<{i}>" + "字" * 60, base + i)
+    span = {"start": "2026-03-02", "end": "2026-03-02"}
+    first = _chat_log(**span)
+    total = int(re.search(r"第 1/(\d+) 页", first.content).group(1))
+    assert total > 2
+    pages = [first.content] + [_chat_log(**span, page=p).content for p in range(2, total + 1)]
+    assert [int(n) for n in re.findall(r"<(\d+)>", "".join(pages))] == list(range(900))
+    assert all("== 2026-03-02" in p and "人" in p.splitlines()[2] for p in pages)  # 每页都看得出日期和说话人
+    assert not _chat_log(**span, page=total + 1).ok
+
+
+def test_chat_log_says_when_group_chat_was_not_recorded_and_rejects_bad_ranges():
+    assert "没开旁听" in _chat_log().content
+    assert "没开旁听" not in _chat_log(chat_id=7).content  # 私聊里本来就只有和 bot 的对话
+    for bad in ({"start": "昨天"}, {"start": "2026-03-02", "end": "2026-03-01"}, {"start": "2026-03-01", "end": "2026-03-20"},
+                {"start": "2999-01-01"}):
+        assert not _chat_log(**bad).ok
 
 
 def test_old_messages_are_purged_after_retention():

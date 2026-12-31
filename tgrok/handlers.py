@@ -7,19 +7,19 @@ from telegram import Message, Update
 from telegram.constants import MessageEntityType
 from telegram.ext import ContextTypes, filters
 
-from . import autoreply, captions, config, conversations, logs, media, memory, prompt, recent, render, rich, viewer
+from . import autoreply, captions, config, conversations, files, logs, media, memory, prompt, recent, render, rich, \
+    viewer
 from .chat import stream_reply
 from .i18n import t
 from .tg_auth import is_authorized
 
 logger = logging.getLogger(__name__)
 
-# 交给 handle_message 的消息类型：文字、带说明的媒体、图片、图片文件、贴纸，以及交给 Gemini 看/听的
+# 交给 handle_message 的消息类型：文字、带说明的媒体、图片、文件、贴纸，以及交给 Gemini 看/听的
 # 视频、GIF、圆形视频、语音、音频（命令除外）
 MESSAGE_FILTER = (
-    filters.TEXT | filters.CAPTION | filters.PHOTO | filters.Document.IMAGE | filters.Sticker.ALL
+    filters.TEXT | filters.CAPTION | filters.PHOTO | filters.Document.ALL | filters.Sticker.ALL
     | filters.VIDEO | filters.ANIMATION | filters.VIDEO_NOTE | filters.VOICE | filters.AUDIO
-    | filters.Document.VIDEO | filters.Document.AUDIO
 ) & ~filters.COMMAND
 
 
@@ -77,6 +77,8 @@ def _log_text(m: Message) -> str:
         tag = t("observed_sticker", emoji=f" {m.sticker.emoji}" if m.sticker.emoji else "")
     elif media.image_entry(m):
         tag = t("observed_image")
+    elif file := files.file_entry(m):
+        tag = t("observed_file", name=file["name"])
     else:
         tag = ""
     text = " ".join(p for p in (tag, m.text or m.caption) if p)
@@ -188,6 +190,8 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
     # 所有收到的群消息都先记进最近群聊，媒体先在后台预读、图片先快读（别的 bot、频道和匿名管理员发的也算群聊内容）
     recent.add(msg, bot.id)
     captions.observe(bot, msg)
+    files.register(bot, msg)
+    files.register(bot, msg.reply_to_message)  # 被回复的文件 bot 之前可能没见过（比如重启前发的）
     job = media.prefetch(bot, msg)
     if msg.from_user.is_bot:
         return

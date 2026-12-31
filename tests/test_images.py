@@ -9,6 +9,7 @@ import pytest
 from fakes import HIST, FakeMsg, chunk_text, chunk_tool, run, stream_of, use_model
 
 from tgrok import captions, chat, config, tools, viewer, web
+from tgrok.db import db
 from tgrok.tools import generate_image
 
 PNG = b"\x89PNG\r\n\x1a\n" + b"\x00" * 32
@@ -194,6 +195,32 @@ def test_no_more_images_are_drawn_than_one_reply_can_carry(monkeypatch):
     msg = FakeMsg()
     run(chat.stream_reply(msg, HIST))
     assert len(seen) == 4 and len(msg.media[0][1]) == 4
+
+
+def _draw(uid, *prompts):
+    rounds = _two_rounds(*[{"prompt": p} for p in prompts], tool="generate_image")
+    msg = FakeMsg(uid)
+    run(chat.stream_reply(msg, HIST))
+    sent = sum(len(m[1]) if m[0] == "group" else 1 for m in msg.media)
+    return sent, [m["content"] for m in rounds[1] if m["role"] == "tool"]
+
+
+def test_daily_picture_limit_counts_per_person_and_resets_at_midnight(monkeypatch):
+    seen = _image_api(monkeypatch, _drawn())
+    config.IMAGE_GEN_DAILY = 2
+    sent, told = _draw(7, "一", "二", "三")  # 同一轮并发也不会超
+    assert sent == 2 and "今天的 2 张" in told[2]
+    assert _draw(7, "再来")[0] == 0 and len(seen) == 2  # 超了就不请求接口
+    assert _draw(8, "别人")[0] == 1
+    assert _draw(999, "管", "理", "员")[0] == 3
+    db().execute("UPDATE image_quota SET ts = ts - 86400")
+    assert _draw(7, "第二天")[0] == 1
+
+
+def test_failed_pictures_do_not_use_up_the_daily_limit(monkeypatch):
+    _image_api(monkeypatch, httpx.Response(500, json={}), httpx.Response(200, json={"created": 1, "data": []}), _drawn())
+    config.IMAGE_GEN_DAILY = 1
+    assert [_draw(7, "x")[0] for _ in range(4)] == [0, 0, 1, 0]
 
 
 def test_image_model_link_is_downloaded_through_the_checked_path(monkeypatch):

@@ -35,7 +35,7 @@ os.environ.update({
 })
 os.environ.pop("SYSTEM_PROMPT", None)
 
-from tgrok import autoreply, captions, chat, config, conversations, llm, logs, media, recent, slang, tg_auth, viewer  # noqa: E402
+from tgrok import autoreply, captions, chat, config, conversations, files, llm, logs, media, recent, slang, tg_auth, viewer  # noqa: E402
 from tgrok.db import db  # noqa: E402
 from tgrok.memory import consolidate  # noqa: E402
 
@@ -44,7 +44,8 @@ config.STREAM_EDIT_INTERVAL_PRIVATE = 0
 
 
 def _clear_state() -> None:
-    db().executescript("DELETE FROM messages; DELETE FROM notes; DELETE FROM progress; DELETE FROM usage;")
+    db().executescript("DELETE FROM messages; DELETE FROM notes; DELETE FROM progress; DELETE FROM usage; "
+                       "DELETE FROM image_quota;")
     for trigger, _ in autoreply.entries():
         autoreply.remove(trigger)
     logs._current.set(None)
@@ -56,6 +57,7 @@ def _clear_state() -> None:
     recent.clear()
     viewer.clear()
     captions.clear()
+    files.clear()
     chat.active_generations.clear()
 
 

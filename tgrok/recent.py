@@ -11,7 +11,7 @@ from datetime import datetime
 
 from telegram import Message
 
-from . import captions, config, media, prompt, viewer
+from . import captions, config, files, media, prompt, viewer
 from .db import db, schema
 from .i18n import t
 
@@ -86,6 +86,8 @@ def add(m: Message, bot_id: int) -> None:
                                     text) if p)
     elif not entry and not photo and media.image_entry(m):
         text = " ".join(p for p in (t("observed_image"), text) if p)
+    elif file := files.file_entry(m):
+        text = " ".join(p for p in (t("recent_file", id=m.message_id, name=file["name"]), text) if p)
     who = prompt.sender_label(m)
     origin = getattr(m, "forward_origin", None)
     if origin is not None:

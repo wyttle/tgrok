@@ -11,7 +11,8 @@ from contextvars import ContextVar
 
 import openai
 
-from .. import captions, config, media, usage, web
+from .. import captions, config, media, tg_auth, usage, web
+from ..db import db, schema
 from ..i18n import t
 from . import Outcome, Tool, failed
 from .send_image import CAPTION_CHARS, MAX_IMAGES, Image, outbox
@@ -25,6 +26,37 @@ SIZES = {"square": "1024x1024", "landscape": "1536x1024", "portrait": "1024x1536
 
 # 这段对话里最近一次附的图（data URL），chat.stream_reply 设置
 attached: ContextVar[list[str]] = ContextVar("attached_images", default=[])
+# 这条回复的提问者，每日张数算在他头上；chat.stream_reply 设置
+requester: ContextVar[int | None] = ContextVar("image_requester", default=None)
+
+# 只留当天的，隔天自动删。/forgetme 不清：不然删一次记录就能重新画
+schema("""
+CREATE TABLE IF NOT EXISTS image_quota (
+    id INTEGER PRIMARY KEY,
+    user_id INTEGER NOT NULL,
+    ts REAL NOT NULL
+);
+""")
+
+
+def _reserve() -> tuple[bool, int | None]:
+    """开画前占掉提问者今天的一张，返回（还有没有名额, 登记的行号）；不限张数时行号为 None。
+    先占再画，同一轮并发画几张也不会超。"""
+    user_id = requester.get()
+    if not config.IMAGE_GEN_DAILY or user_id is None or tg_auth.is_admin(user_id):
+        return True, None
+    now, conn = time.time(), db()
+    conn.execute("DELETE FROM image_quota WHERE ts < ?", (usage.today_start(now),))
+    used = conn.execute("SELECT COUNT(*) FROM image_quota WHERE user_id = ?", (user_id,)).fetchone()[0]
+    if used >= config.IMAGE_GEN_DAILY:
+        return False, None
+    return True, conn.execute("INSERT INTO image_quota(user_id, ts) VALUES (?, ?)", (user_id, now)).lastrowid
+
+
+def _refund(row: int | None) -> None:
+    """没画出来就把名额还回去。画到一半被取消的不还：接口那边已经在画了。"""
+    if row is not None:
+        db().execute("DELETE FROM image_quota WHERE id = ?", (row,))
 
 
 def attached_images(history: list[dict]) -> list[str]:
@@ -162,11 +194,15 @@ class GenerateImageTool(Tool):
             references = await _references(args, chat_id)
         except _BadReference as e:
             return failed(str(e))
+        allowed, quota = _reserve()
+        if not allowed:
+            return failed(t("generate_quota", n=config.IMAGE_GEN_DAILY))
         endpoint = config.image_gen_endpoint()
         t0 = time.monotonic()
         try:
             data, spent = await _draw(endpoint, prompt, SIZES.get(args.get("shape")), references)
         except (openai.OpenAIError, web.WebError, ValueError) as e:
+            _refund(quota)
             usage.record("image", endpoint.model, 0, 0, time.monotonic() - t0, ok=False)
             logger.warning("生成图片失败（%.1fs，%s）：%.300s", time.monotonic() - t0, type(e).__name__, e)
             return failed(t("generate_failed", error=_reason(e)))
@@ -175,6 +211,7 @@ class GenerateImageTool(Tool):
         usage.record("image", endpoint.model, getattr(spent, "input_tokens", None) or 0,
                      getattr(spent, "output_tokens", None) or 0, secs, ok=bool(mime))
         if not mime:
+            _refund(quota)
             return failed(t("generate_failed", error=t("generate_no_image")))
         caption = str(args.get("caption") or "").strip()[:CAPTION_CHARS]
         pending.append(Image(data, mime, caption, " ".join(prompt.split())[:SOURCE_CHARS]))

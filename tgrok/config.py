@@ -217,6 +217,7 @@ def caption_endpoint() -> LLMEndpoint | None:
 IMAGE_GEN_MODEL = _str("IMAGE_GEN_MODEL")
 IMAGE_GEN_BASE_URL = _url("IMAGE_GEN_BASE_URL")
 IMAGE_GEN_API_KEY = _str("IMAGE_GEN_API_KEY")
+IMAGE_GEN_DAILY = _int("IMAGE_GEN_DAILY", 10)  # 每人每天（按 BOT_TZ）最多画几张，管理员不限；0 = 都不限
 
 
 def image_gen_endpoint() -> LLMEndpoint | None:

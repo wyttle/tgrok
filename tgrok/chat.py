@@ -236,6 +236,7 @@ async def stream_reply(msg: Message, history: list[dict], keep: Keep | None = No
     findings: list[dict] = []
     token = send_image.outbox.set(images)  # send_image、generate_image 把要发的图攒到这里，正文定稿后再发
     attached_token = generate_image.attached.set(generate_image.attached_images(history))
+    requester_token = generate_image.requester.set(requester)
     switch_token = tools.stop_switch.set(switch)
     try:
         try:
@@ -276,6 +277,7 @@ async def stream_reply(msg: Message, history: list[dict], keep: Keep | None = No
     finally:
         send_image.outbox.reset(token)
         generate_image.attached.reset(attached_token)
+        generate_image.requester.reset(requester_token)
         tools.stop_switch.reset(switch_token)
         active_generations.pop(gen_id, None)
 

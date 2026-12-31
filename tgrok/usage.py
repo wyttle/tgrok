@@ -62,11 +62,15 @@ def _section(name: str, rows: list[dict]) -> str:
     return "\n".join([head] + lines)
 
 
+def today_start(now: float) -> float:
+    """今天（按 BOT_TZ）零点的时间戳。"""
+    return datetime.fromtimestamp(now, config.BOT_TZ).replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
+
+
 def report(now: float | None = None) -> str:
-    """/stats 的内容：今天（按 BOT_TZ 的零点算）和近 7 天。"""
+    """/stats 的内容：今天和近 7 天。"""
     now = time.time() if now is None else now
-    midnight = datetime.fromtimestamp(now, config.BOT_TZ).replace(hour=0, minute=0, second=0, microsecond=0)
     periods = phrases("stats_periods")
-    return "\n\n".join([_section(periods["today"], summary(midnight.timestamp())),
+    return "\n\n".join([_section(periods["today"], summary(today_start(now))),
                         _section(periods["week"], summary(now - 7 * 86400)),
                         t("stats_note")])

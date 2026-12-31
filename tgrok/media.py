@@ -7,7 +7,7 @@ from collections import OrderedDict
 
 from telegram import Message
 
-from . import config, llm, viewer
+from . import config, files, llm, viewer
 from .i18n import phrases, t
 
 logger = logging.getLogger(__name__)
@@ -22,7 +22,6 @@ album_cache: "OrderedDict[tuple[int, str], list[dict]]" = OrderedDict()
 # media_id（就是消息 id）取出来下载。key = (chat_id, message_id)，value = media_entry() + bot
 watch_cache: "OrderedDict[tuple[int, int], dict]" = OrderedDict()
 WATCH_CACHE_SIZE = 300
-MAX_MEDIA_BYTES = 20 * 1024 * 1024  # 官方 Bot API 只能下载 20MB 以内的文件
 PREFETCH_MAX_SECONDS = 600  # 更长的媒体不预读，有人问到再看
 INLINE_CHARS = 3000  # 直接附在提问里的转述上限；更长的部分可以用 watch_media 再问
 
@@ -70,7 +69,7 @@ def can_watch() -> bool:
 
 
 def _too_large(entry: dict) -> bool:
-    return bool(entry["size"]) and entry["size"] > MAX_MEDIA_BYTES
+    return bool(entry["size"]) and entry["size"] > files.MAX_BYTES
 
 
 def transcript(m: Message) -> str | None:
@@ -81,7 +80,7 @@ def transcript(m: Message) -> str | None:
 
 def media_note(m: Message) -> str | None:
     """媒体消息给模型的说明：预读好了就直接附上转述；否则能交给 Gemini 看时给出 media_id，
-    看不了就明说看不到。贴纸带上它的 emoji（看不到图时也能猜出情绪）。
+    看不了就明说看不到。普通文件给出 read_file 用的编号。贴纸带上它的 emoji（看不到图时也能猜出情绪）。
     开启视觉的普通图片返回 None（图片本身会发给模型）。"""
     entry = media_entry(m)
     if entry:
@@ -96,6 +95,9 @@ def media_note(m: Message) -> str | None:
         if can_watch():
             return t("media_watchable", what=what, id=entry["message_id"])
         return t("media_unseen", what=what)
+    file = files.file_entry(m)
+    if file:
+        return files.note(file)
     if m.sticker:
         return t("sticker_note", emoji=f" {m.sticker.emoji}" if m.sticker.emoji else "")
     return None

@@ -292,8 +292,14 @@ STRINGS = {
             "- 声音：背景音乐、音效、语气和情绪\n"
             "只写实际看到、听到的；听不清、看不清就明说，不要猜测出处或真假。"
         ),
-        "hear_sound": "附上的音频是这段内容的完整声音。如果你没有收到音频，只回复 {none}，别的都不要写。",
-        "hear_frames": "附上的图片是按时间先后均匀截的画面，分别在 {when}；帧与帧之间的动作看不到，不要猜。",
+        "hear_prompt": (
+            "你是另一个 AI 助手的耳朵：它听不到这段{what}，只能读你写的文字。附上的是完整的声音，画面由别的模型看。"
+            "先回答它的问题（只凭声音答不了的部分就说明），再写清楚：\n"
+            "- 说话和歌词逐字转写，标出是谁在说、大约第几秒；不是中文的保留原文并附中文翻译\n"
+            "- 背景音乐、音效、语气和情绪\n"
+            "只写实际听到的；听不清就明说，不要猜。如果你没有收到音频，只回复 {none}，别的都不要写。"
+        ),
+        "watch_heard": "声音（另一个模型听到的）：",
         "watch_speech": "说话内容（机器转写，同音字和专有名词可能有错）：",
         "watch_speech_cut": "（太长，后面的没有听完）",
         "watch_no_speech": "（没有听出说话；背景音乐和音效分辨不了）",
@@ -850,10 +856,16 @@ STRINGS = {
             "Only describe what you actually see and hear; say so when something is unclear, and don't guess "
             "where it's from or whether it's real."
         ),
-        "hear_sound": "The attached audio is the complete sound. If you received no audio, reply with only {none} and "
-                      "nothing else.",
-        "hear_frames": "The attached images are evenly spaced frames in time order, at {when}; motion between them is "
-                       "not visible, so don't guess it.",
+        "hear_prompt": (
+            "You are the ears of another AI assistant: it can't hear this {what} and only reads what you write. The "
+            "complete sound is attached; another model looks at the picture. Answer its question first (say so when "
+            "sound alone can't answer it), then cover:\n"
+            "- all speech and lyrics word for word, with who is speaking and roughly when; keep the original language\n"
+            "- music, sound effects, tone and mood\n"
+            "Only write what you actually hear; say so when something is unclear, and don't guess. If you received no "
+            "audio, reply with only {none} and nothing else."
+        ),
+        "watch_heard": "What is heard (another model's account):",
         "watch_speech": "What is said (machine transcript; similar-sounding words and names may be wrong):",
         "watch_speech_cut": "(too long; the rest was not listened to)",
         "watch_no_speech": "(no speech was detected; music and sound effects can't be told apart)",

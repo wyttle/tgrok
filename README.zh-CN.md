@@ -104,7 +104,7 @@ python bot.py
 | `SLANG_MAX_ENTRIES` | 梗词典条目上限，超出淘汰最久没用到的 | `500` |
 | `ENABLE_VISION` | 图片理解（需模型支持视觉输入） | `false` |
 | `GEMINI_MEDIA_MODEL` | 看视频、听语音用的 Gemini 模型；没开视觉时图片也交给它看。走 `GEMINI_BASE_URL` / `GEMINI_API_KEY` | （空） |
-| `AUDIO_MODEL` | 没有 Gemini 时看视频、听语音用的模型，要能通过 Responses API 收音频（如 `gpt-6.3-astra`）；声音和 8 帧截图一起交给它。地址、key 留空沿用备用模型的（`AUDIO_BASE_URL` / `_API_KEY` / `_EXTRA_BODY` 可单独设） | （空） |
+| `AUDIO_MODEL` | 没有 Gemini 时听视频和语音的声音用的模型，要能通过 Responses API 收音频（如 `gpt-6.3-astra`）；画面截 8 帧交给 `IMAGE_CAPTION_MODEL` 看。地址、key 留空沿用备用模型的（`AUDIO_BASE_URL` / `_API_KEY` / `_EXTRA_BODY` 可单独设） | （空） |
 | `WHISPER_MODEL` | 上面两个都没配、或者 `AUDIO_MODEL` 失败时用：说话在本机用 faster-whisper 转写（如 `small`，运行时约占 0.7GB 内存），画面截 8 帧交给 `IMAGE_CAPTION_MODEL` 看。模型第一次用时下载到 `WHISPER_DIR` | （空） |
 | `MEDIA_PREFETCH` | 视频语音一出现就在后台转述，问到时直接带上 | `true` |
 | `IMAGE_CAPTION_MODEL` | 群图快读：群里每张图一出现就让这个便宜的看图模型一两句话说清是什么，写进最近群聊；有人问到时主模型用 `view_image` 看原图。协议、地址、key 留空沿用备用模型的（`IMAGE_CAPTION_PROTOCOL` / `_BASE_URL` / `_API_KEY` / `_EXTRA_BODY` 可单独设）。留空不快读（图片照样有编号，能用 `view_image` 看） | （空） |
@@ -208,7 +208,7 @@ python bot.py
 - 用 Gemini 原生接口（`GEMINI_BASE_URL`，留空连 Google 官方；key 用 `GEMINI_API_KEY`，留空复用 `LLM_API_KEY`），和 grounding 搜索共用
 - 官方 Bot API 只能下载 20MB 以内的文件，更大的会告诉主模型「看不了」
 - 主模型走 `LLM_PROTOCOL=gemini` 时没有 bot 工具循环，这个功能不生效
-- 没有 Gemini 时可以设 `AUDIO_MODEL=gpt-6.3-astra`：说话、音乐、音效都能听（最长 20 分钟），画面是均匀截的 8 帧，帧之间的动作看不到
+- 没有 Gemini 时可以设 `AUDIO_MODEL=gpt-6.3-astra`：说话、音乐、音效都能听（最长 20 分钟），画面均匀截 8 帧交给 `IMAGE_CAPTION_MODEL` 看，帧之间的动作看不到
 - 也可以设 `WHISPER_MODEL=small`，单独用或给 `AUDIO_MODEL` 当后备：说话在本机转写（一次一个，最多转写 75 秒，听不完会注明），画面截 8 帧交给 `IMAGE_CAPTION_MODEL`；音乐、音效和帧之间的动作听不到也看不到
 - 三个都没配时，主模型会被明确告知「看不到也听不到」，不会凭说明瞎编内容
 - 媒体会发给 Gemini 或 `AUDIO_MODEL` 的服务；bot 重启后旧消息里的媒体要重新发一次才能看

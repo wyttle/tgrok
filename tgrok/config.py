@@ -118,13 +118,13 @@ GEMINI_SEARCH_COOLDOWN = 600.0  # grounding 配额超限（429）后改用普通
 # 看媒体：视频、GIF、语音、音频（没开视觉时也包括图片）由主模型调用 watch_media 交给这个 Gemini 模型看/听，
 # 转述给主模型；留空关闭。同样用 GEMINI_BASE_URL / GEMINI_API_KEY
 GEMINI_MEDIA_MODEL = _str("GEMINI_MEDIA_MODEL")
-# 没有 Gemini 时：能听声音的模型（如 gpt-6.3-astra，走 Responses），声音和截图一起交给它；端点见 audio_endpoint
+# 没有 Gemini 时：听声音的模型（如 gpt-6.3-astra，走 Responses），画面截几帧交给 IMAGE_CAPTION_MODEL 看；端点见 audio_endpoint
 AUDIO_MODEL = _str("AUDIO_MODEL")
 AUDIO_BASE_URL = _url("AUDIO_BASE_URL")
 AUDIO_API_KEY = _str("AUDIO_API_KEY")
 AUDIO_EXTRA_BODY = _opt_json_obj("AUDIO_EXTRA_BODY")  # 如 {"reasoning":{"effort":"low"}}
-# 前两个都没配、或者 AUDIO_MODEL 失败时：说话用本机的 faster-whisper 转写（填模型名，如 small），画面截几帧交给
-# IMAGE_CAPTION_MODEL 看。模型第一次用时下载，默认放在白名单文件旁的 whisper/
+# 前两个都没配、或者 AUDIO_MODEL 失败时：说话用本机的 faster-whisper 转写（填模型名，如 small），画面同上。
+# 模型第一次用时下载，默认放在白名单文件旁的 whisper/
 WHISPER_MODEL = _str("WHISPER_MODEL")
 
 # ---- 备用模型 ----

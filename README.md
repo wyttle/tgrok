@@ -107,7 +107,7 @@ Add the bot to a group, then reply to any message with `@your_bot_username is th
 | `SLANG_MAX_ENTRIES` | max glossary entries; the least recently used are dropped | `500` |
 | `ENABLE_VISION` | image understanding (vision-capable models) | `false` |
 | `GEMINI_MEDIA_MODEL` | Gemini model that watches videos and listens to voice messages; also views images when vision is off. Uses `GEMINI_BASE_URL` / `GEMINI_API_KEY` | (empty) |
-| `AUDIO_MODEL` | for videos and voice messages without Gemini: a model that accepts audio through the Responses API (e.g. `gpt-6.3-astra`) gets the sound together with 8 frames. URL and key default to the fallback model's (`AUDIO_BASE_URL` / `_API_KEY` / `_EXTRA_BODY` override them) | (empty) |
+| `AUDIO_MODEL` | for videos and voice messages without Gemini: a model that accepts audio through the Responses API (e.g. `gpt-6.3-astra`) listens to the sound, and `IMAGE_CAPTION_MODEL` looks at 8 frames. URL and key default to the fallback model's (`AUDIO_BASE_URL` / `_API_KEY` / `_EXTRA_BODY` override them) | (empty) |
 | `WHISPER_MODEL` | used when neither of the above is set, or when `AUDIO_MODEL` fails: speech is transcribed on this machine with faster-whisper (e.g. `small`, about 0.7 GB of memory while running) and `IMAGE_CAPTION_MODEL` looks at 8 frames. The model is downloaded to `WHISPER_DIR` on first use | (empty) |
 | `MEDIA_PREFETCH` | transcribe videos and voice messages in the background as soon as they appear | `true` |
 | `IMAGE_CAPTION_MODEL` | cheap vision model that describes every group image in a sentence or two as it appears, so the recent chat says what each image is; the reply model opens the original with `view_image` when someone asks about it. Protocol, URL and key default to the fallback model's (`IMAGE_CAPTION_PROTOCOL` / `_BASE_URL` / `_API_KEY` / `_EXTRA_BODY` override them). Empty = no quick read (images still get a number for `view_image`) | (empty) |
@@ -215,7 +215,7 @@ a cloud API, images leave your server.
 - uses the native Gemini API (`GEMINI_BASE_URL`, empty = Google; key `GEMINI_API_KEY`, empty = reuse `LLM_API_KEY`), shared with grounded search
 - the official Bot API only lets bots download files up to 20 MB; larger ones are reported to the main model as too large to view
 - with `LLM_PROTOCOL=gemini` there is no bot tool loop, so this doesn't apply
-- without Gemini, set `AUDIO_MODEL=gpt-6.3-astra`: it hears speech, music, and sound effects (up to 20 minutes) and sees 8 evenly spaced frames; motion between frames is lost
+- without Gemini, set `AUDIO_MODEL=gpt-6.3-astra`: it hears speech, music, and sound effects (up to 20 minutes) and `IMAGE_CAPTION_MODEL` looks at 8 evenly spaced frames; motion between frames is lost
 - `WHISPER_MODEL=small` works on its own or as a backup for `AUDIO_MODEL`: speech is transcribed on this machine (one at a time, at most 75 seconds of work; it says so when it didn't finish) and `IMAGE_CAPTION_MODEL` looks at 8 frames. Music, sound effects, and motion between frames are lost
 - with none of these set, the main model is told plainly that it can't see or hear the media, so it doesn't make up the content
 - media are sent to the Gemini or `AUDIO_MODEL` service; after a bot restart, media in old messages must be sent again to be viewed

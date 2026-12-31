@@ -1,8 +1,9 @@
 """看/听媒体，转述成文字：watch_media 工具、后台预读和 X 视频共用。按顺序用配了的第一种：
 
 - GEMINI_MEDIA_MODEL：整段交给 Gemini。
-- AUDIO_MODEL：抽出声音、截几帧画面，一起交给能听声音的模型（如 gpt-6.3-astra）。
-- WHISPER_MODEL：说话在本机转写，画面截几帧交给快读模型（IMAGE_CAPTION_MODEL）看。也是 AUDIO_MODEL 失败时的后备。
+- AUDIO_MODEL：抽出声音交给能听声音的模型（如 gpt-6.3-astra）。
+- WHISPER_MODEL：说话在本机转写。也是 AUDIO_MODEL 失败时的后备。
+后两种只管声音，画面都是截几帧交给快读模型（IMAGE_CAPTION_MODEL）看。
 
 后台预读：群里一出现视频、语音等就先完整转述一遍，按 Telegram 的 file_unique_id 缓存。
 有人问到时转述多半已经好了，直接放进提问里，主模型不用再调工具、多等一轮；还没好时工具接着等这一份，
@@ -99,31 +100,28 @@ async def _listen(data: bytes, whisper: str = "") -> dict:
     return json.loads(out)
 
 
-async def _hear(data: bytes, what: str, question: str) -> str:
-    """把声音和截图一起交给 AUDIO_MODEL；没有声音时只看画面。声音没送到就抛错。"""
+async def _hear(data: bytes, what: str, question: str) -> dict:
+    """把声音交给 AUDIO_MODEL，写进结果的 said；声音没送到就抛错。
+    不把截图一起给它：声音丢了时它会照着字幕写一份像模像样的转述，看不出没听到。"""
     global _adapter
     from . import llm
 
     heard = await _listen(data)
     if not heard["sound"]:
-        return await _account(heard, what, question)
+        return {**heard, "said": ""}
     if _adapter is None:
         _adapter = llm.make_adapter(config.audio_endpoint())
-    ask = [t("watch_question", question=question), t("hear_sound", none=NO_AUDIO)]
-    if heard["frames"]:
-        ask.append(t("hear_frames", when=", ".join(f"{at}s" for at, _ in heard["frames"])))
-    content = [{"type": "text", "text": "\n".join(ask)},
+    content = [{"type": "text", "text": t("watch_question", question=question)},
                {"type": "input_audio", "input_audio": {"data": heard["sound"], "format": "ogg"}}]
-    content += [{"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{jpeg}"}}
-                for _, jpeg in heard["frames"]]
 
     async def ignore(_):
         pass
 
     t0 = time.monotonic()
     try:
-        result = await _adapter.run_round([{"role": "system", "content": t("watch_viewer_prompt", what=what)},
-                                           {"role": "user", "content": content}], None, ignore)
+        result = await _adapter.run_round(
+            [{"role": "system", "content": t("hear_prompt", what=what, none=NO_AUDIO)},
+             {"role": "user", "content": content}], None, ignore)
     except BaseException:
         usage.record("media", _adapter.model, 0, 0, time.monotonic() - t0, ok=False)
         raise
@@ -132,25 +130,27 @@ async def _hear(data: bytes, what: str, question: str) -> str:
     usage.record("media", _adapter.model, result.usage.input, result.usage.output, time.monotonic() - t0, ok=ok)
     if not ok:
         raise RuntimeError("audio did not reach the model" if text else "empty reply")
-    return text[:RESULT_CHARS] + ("\n" + t("watch_speech_cut") if heard["cut"] else "")
+    return {**heard, "said": t("watch_heard") + "\n" + text}
 
 
-async def _transcribe(data: bytes, what: str, question: str) -> str:
+async def _transcribe(data: bytes) -> dict:
+    """说话在本机转写，写进结果的 said。"""
     async with _listen_lock(), asyncio.timeout(TIMEOUT):
         t0 = time.monotonic()
         heard = await _listen(data, config.WHISPER_MODEL)
         usage.record("media", f"whisper-{config.WHISPER_MODEL}", 0, 0, time.monotonic() - t0)
-        return await _account(heard, what, question)
+    speech = "\n".join(f"[{at}s] {text}" for at, text in heard["speech"])
+    return {**heard, "said": t("watch_speech") + "\n" + speech if speech else ""}
 
 
 async def _account(heard: dict, what: str, question: str) -> str:
-    """本机转写的说话加上快读模型看到的画面，写成一份转述。"""
+    """听到的加上快读模型看到的画面，写成一份转述。"""
     from . import captions
 
-    speech = "\n".join(f"[{at}s] {text}" for at, text in heard["speech"])
+    said = heard["said"]
     parts = []
-    if speech:
-        parts.append(t("watch_speech") + "\n" + speech + ("\n" + t("watch_speech_cut") if heard["cut"] else ""))
+    if said:
+        parts.append(said + ("\n" + t("watch_speech_cut") if heard["cut"] else ""))
     elif heard["audio"]:
         parts.append(t("watch_no_speech"))
     if heard["frames"]:
@@ -159,7 +159,7 @@ async def _account(heard: dict, what: str, question: str) -> str:
             when = ", ".join(f"{at}s" for at, _ in heard["frames"])
             seen = await captions.look([f"data:image/jpeg;base64,{jpeg}" for _, jpeg in heard["frames"]],
                                        t("watch_frames_prompt", what=what, when=when, question=question,
-                                         speech=speech[:RESULT_CHARS // 2] or t("watch_no_speech")))
+                                         speech=said[:RESULT_CHARS // 2] or t("watch_no_speech")))
         parts.append(t("watch_frames", n=len(heard["frames"])) + "\n" + seen if seen else t("watch_no_frames"))
     return "\n\n".join(parts)[:RESULT_CHARS]
 
@@ -184,15 +184,19 @@ async def look(data: bytes, mime: str, what: str, question: str) -> str:
             return ""
         async with asyncio.timeout(TIMEOUT):
             return await captions.look([media.to_data_url(data, mime)], question)
+    heard = None
     if config.AUDIO_MODEL:
         try:
             async with asyncio.timeout(HEAR_SECONDS):
-                return await _hear(data, what, question)
+                heard = await _hear(data, what, question)
         except Exception as e:
             if not config.WHISPER_MODEL:
                 raise
             logger.warning("%s 没听成（%s），改用本机转写：%s: %.200s", config.AUDIO_MODEL, what, type(e).__name__, e)
-    return await _transcribe(data, what, question)
+    if heard is None:
+        heard = await _transcribe(data)
+    async with asyncio.timeout(TIMEOUT):
+        return await _account(heard, what, question)
 
 
 async def look_at(fetch: Fetch, what: str, question: str) -> str:

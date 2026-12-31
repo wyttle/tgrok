@@ -211,8 +211,8 @@ def test_voice_and_video_are_understood_without_gemini(local):
     assert [i["image_url"]["url"][-4:] for i in images] == ["AAAA", "BBBB"]
 
 
-def test_audio_model_gets_sound_and_frames_and_local_transcription_steps_in(local, monkeypatch):
-    # 线上：网关一度不报错、悄悄丢掉音频，模型只能回答没收到
+def test_audio_model_listens_and_local_transcription_steps_in(local, monkeypatch):
+    # 线上：网关号池里有的账号不报错、悄悄丢掉音频
     heard, shown = local
     heard["frames"] = [[1, "AAAA"], [5, "BBBB"]]
     config.AUDIO_MODEL = "ears"
@@ -233,11 +233,13 @@ def test_audio_model_gets_sound_and_frames_and_local_transcription_steps_in(loca
     def look():
         return run(viewer.look(b"x", "video/mp4", "视频（8 秒）", "带几瓶"))
 
-    assert look() == "他说三瓶可乐，背景在放歌" and not shown
-    parts = responses.to_responses_input(sent[0])[1][0]["content"]
-    assert "带几瓶" in parts[0]["text"] and "1s, 5s" in parts[0]["text"]
-    assert parts[1] == {"type": "input_audio", "audio_url": "data:audio/ogg;base64,T2dn"}
-    assert [p["image_url"][-4:] for p in parts[2:]] == ["AAAA", "BBBB"]
+    text = look()
+    assert "他说三瓶可乐，背景在放歌" in text and "两个人坐在电脑前" in text and "八点开黑" not in text
+    assert "三瓶可乐" in shown[0][0]["text"] and len(shown[0]) == 3  # 看画面的模型知道听到了什么
+    question, *rest = responses.to_responses_input(sent[0])[1][0]["content"]
+    assert "带几瓶" in question["text"]
+    # 只给声音：带上截图时，声音丢了它会照着字幕编
+    assert rest == [{"type": "input_audio", "audio_url": "data:audio/ogg;base64,T2dn"}]
     for _ in range(2):  # 音频没送到、接口报错
         assert "八点开黑" in look()
     config.WHISPER_MODEL = ""

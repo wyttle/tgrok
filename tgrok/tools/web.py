@@ -2,7 +2,7 @@
 
 import re
 
-from .. import config, web
+from .. import config, web, xposts
 from ..i18n import t
 from . import Outcome, Tool, failed, human_chars
 
@@ -92,7 +92,8 @@ class WebSearchTool(Tool):
 class OpenUrlTool(Tool):
     name = "open_url"
     description = (
-        "Fetch a web page by URL and return its readable text. "
+        "Fetch a web page by URL and return its readable text. X (Twitter) post links return the full post with its "
+        "quoted post, article text, and pictures. "
         "Use it to read the details behind links found via web_search."
     )
     parameters = {
@@ -122,8 +123,16 @@ class OpenUrlTool(Tool):
         return summary + (t("res_fail_suffix", n=fails) if fails else "")
 
     async def run(self, args: dict, chat_id: int | None) -> Outcome:
+        url = str(args.get("url", ""))
+        post = xposts.post_id(url)
+        images: list[str] = []
         try:
-            content = await web.run_fetch_url(str(args.get("url", "")))
+            if post:
+                content, images = await xposts.read(post)
+            elif xposts.is_x(url):  # 主页、单独的长文链接：没登录只有空壳
+                return failed(t("x_need_post"))
+            else:
+                content = await web.run_fetch_url(url)
         except web.WebError as e:
             return failed(str(e))
-        return Outcome(content, True, t("res_chars", k=human_chars(len(content))))
+        return Outcome(content, True, t("res_chars", k=human_chars(len(content))), images)

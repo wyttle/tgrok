@@ -22,7 +22,9 @@ def make_client(api_key: str, base_url: str):
         from google import genai
         from google.genai import types
         _genai, gtypes = genai, types
-    return _genai.Client(api_key=api_key, http_options={"base_url": base_url} if base_url else None)
+    # 版本写死：SDK 的默认值随版本变过（v1beta → v1），中转只认 v1beta，搜索和思考参数也只在 v1beta 里
+    options = {"api_version": "v1beta"} | ({"base_url": base_url} if base_url else {})
+    return _genai.Client(api_key=api_key, http_options=options)
 
 
 # grounding 搜索、watch_media 和媒体预读共用的客户端；主模型走 Gemini 原生时适配器另建自己的客户端

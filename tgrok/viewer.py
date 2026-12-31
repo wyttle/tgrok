@@ -88,7 +88,12 @@ async def check(data: bytes, mime: str, question: str) -> bool | None:
         except Exception as e:
             if thinking is None or "thinking" not in str(e).lower():
                 raise
-    answer = (getattr(resp, "text", None) or "").strip().lower()
+    return verdict(getattr(resp, "text", None) or "")
+
+
+def verdict(answer: str) -> bool | None:
+    """「是/否」的回答 → True / False；看不懂返回 None。"""
+    answer = answer.strip().lower()
     if answer.startswith(("是", "yes")):
         return True
     if answer.startswith(("否", "no", "不")):

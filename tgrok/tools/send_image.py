@@ -1,16 +1,17 @@
 """send_image：模型需要给人看图时发图。给图片直链，或者给关键词让 bot 搜图；图片跟在这条回复后面发出。
 
 图片先攒进本次回复的 outbox（contextvar，由 chat.stream_reply 设置），回复正文定稿后再一起发，
-这样图片总在文字之后、也不会在回复被取消或失败时发出去。按关键词搜到的图，配了 GEMINI_MEDIA_MODEL
-时先让 Gemini 看一眼是不是对题，挑第一张对题的发。
+这样图片总在文字之后、也不会在回复被取消或失败时发出去。按关键词搜到的图，配了看图模型
+（IMAGE_CAPTION_MODEL 或 GEMINI_MEDIA_MODEL）时先让它看一眼是不是对题，挑第一张对题的发。
 """
 
 import asyncio
+import base64
 import logging
 from contextvars import ContextVar
 from dataclasses import dataclass
 
-from .. import config, media, viewer, web
+from .. import captions, config, media, viewer, web
 from ..i18n import t
 from . import Outcome, Tool, failed
 
@@ -52,11 +53,19 @@ async def _download(url: str) -> Image | None:
 CHECK_TIMEOUT = 20  # 对题检查最多等几秒；等不到就算没核对上
 
 
+async def _check(image: Image, query: str) -> bool | None:
+    question = t("image_check", query=query)
+    if not captions.available():
+        return await viewer.check(image.data, image.mime, question)
+    url = f"data:{image.mime};base64," + base64.b64encode(image.data).decode()
+    return viewer.verdict(await captions.look(url, t("image_check_system") + "\n" + question))
+
+
 async def _matches(image: Image, query: str) -> bool | None:
-    """让 Gemini 看一眼这张图是不是对题：True 对题、False 不对题、None 不确定（超时、出错或回答看不懂）。"""
+    """让看图模型（IMAGE_CAPTION_MODEL，没配就用 Gemini）看一眼这张图是不是对题：True 对题、False 不对题、
+    None 不确定（超时、出错或回答看不懂）。"""
     try:
-        verdict = await asyncio.wait_for(viewer.check(image.data, image.mime, t("image_check", query=query)),
-                                         CHECK_TIMEOUT)
+        verdict = await asyncio.wait_for(_check(image, query), CHECK_TIMEOUT)
     except Exception as e:
         logger.info("图片对题检查失败（%s）：%s", type(e).__name__, image.source)
         return None
@@ -66,12 +75,12 @@ async def _matches(image: Image, query: str) -> bool | None:
 
 
 async def _find(query: str) -> Image | None:
-    """按关键词搜图：并发下载前几张候选。配了 GEMINI_MEDIA_MODEL 时并发让它核对，按搜索排名取第一张
+    """按关键词搜图：并发下载前几张候选。配了看图模型时并发让它核对，按搜索排名取第一张
     确认对题的，不等后面的检查；一张都没确认（不对题、超时或出错）就不发，免得发错图。
-    没配 Gemini 没法核对，只能用排名最前的那张。"""
+    没配看图模型没法核对，只能用排名最前的那张。"""
     urls = (await web.search_images(query))[:CANDIDATES]
     images = [i for i in await asyncio.gather(*(_download(u) for u in urls)) if i is not None]
-    if not config.GEMINI_MEDIA_MODEL:
+    if not captions.available() and not config.GEMINI_MEDIA_MODEL:
         return images[0] if images else None
     checks = [asyncio.create_task(_matches(i, query)) for i in images]
     try:

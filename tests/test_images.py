@@ -10,6 +10,7 @@ from fakes import HIST, FakeMsg, chunk_text, chunk_tool, run, stream_of, use_mod
 
 from tgrok import captions, chat, config, tools, viewer, web
 from tgrok.db import db
+from tgrok.llm import RoundResult
 from tgrok.tools import generate_image
 
 PNG = b"\x89PNG\r\n\x1a\n" + b"\x00" * 32
@@ -84,6 +85,35 @@ def test_unverified_candidates_are_not_sent(monkeypatch):
     msg = FakeMsg()
     run(chat.stream_reply(msg, HIST))
     assert msg.media == [] and "没找到" in rounds[1][-1]["content"]
+
+
+def test_searched_images_are_checked_by_the_caption_model_when_there_is_one(monkeypatch):
+    # 线上：Gemini 渠道没了，核对全部失败，搜图连续两周一张都发不出去，而快读模型一直是好的
+    config.GEMINI_MEDIA_MODEL = "gemini-x"
+    jpg = b"\xff\xd8\xff" + b"\x00" * 32
+    asked = []
+
+    class Vision:
+        model = "cheap-vision"
+
+        async def run_round(self, history, tools_, on_text):
+            text, image = history[0]["content"]
+            asked.append(text["text"])
+            return RoundResult(content="是。" if image["image_url"]["url"].startswith("data:image/jpeg") else "否")
+
+    async def search(query, n=8):
+        return ["https://a.com/1.png", "https://b.com/2.jpg"]
+
+    async def fetch(url):
+        return (PNG, "image/png") if "1.png" in url else (jpg, "image/jpeg")
+
+    monkeypatch.setattr(captions, "_adapter", Vision())
+    monkeypatch.setattr(web, "search_images", search)
+    monkeypatch.setattr(web, "fetch_image", fetch)
+    _two_rounds({"query": "长城"})
+    msg = FakeMsg()
+    run(chat.stream_reply(msg, HIST))
+    assert msg.media == [("photo", jpg, None)] and "长城" in asked[0]
 
 
 def test_photo_message_ids_are_returned_so_replies_to_the_photo_keep_context(monkeypatch):

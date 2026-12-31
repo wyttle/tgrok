@@ -96,25 +96,38 @@ async def data_url(ref: dict) -> str:
     return f"data:{media.sniff_mime(data, ref['mime'])};base64," + base64.b64encode(data).decode()
 
 
-async def _caption(ref: dict) -> str:
+def available() -> bool:
+    return _caption_adapter() is not None
+
+
+async def look(url: str, prompt: str) -> str:
+    """让快读模型看一张图（data URL），按 prompt 回答；出错照抛。"""
     adapter = _caption_adapter()
+    t0 = time.monotonic()
+
+    async def ignore(_):
+        pass
+
+    content = [{"type": "text", "text": prompt}, {"type": "image_url", "image_url": {"url": url}}]
+    try:
+        result = await adapter.run_round([{"role": "user", "content": content}], None, ignore)
+    except Exception:
+        usage.record("caption", adapter.model, 0, 0, time.monotonic() - t0, ok=False)
+        raise
+    text = " ".join(result.content.split())
+    usage.record("caption", adapter.model, result.usage.input, result.usage.output, time.monotonic() - t0, ok=bool(text))
+    return text
+
+
+async def _caption(ref: dict) -> str:
     t0 = time.monotonic()
     async with _semaphore():
         try:
             async with asyncio.timeout(TIMEOUT):
-                url = await data_url(ref)
-                content = [{"type": "text", "text": t("caption_prompt")}, {"type": "image_url", "image_url": {"url": url}}]
-
-                async def ignore(_):
-                    pass
-
-                result = await adapter.run_round([{"role": "user", "content": content}], None, ignore)
+                text = (await look(await data_url(ref), t("caption_prompt")))[:CAPTION_CHARS]
         except Exception as e:
             logger.warning("快读图片失败（消息 %s）：%s: %.200s", ref["message_id"], type(e).__name__, e)
-            usage.record("caption", adapter.model, 0, 0, time.monotonic() - t0, ok=False)
             return ""
-    text = " ".join(result.content.split())[:CAPTION_CHARS]
-    usage.record("caption", adapter.model, result.usage.input, result.usage.output, time.monotonic() - t0, ok=bool(text))
     logger.info("快读图片（消息 %s，%.1fs）：%s", ref["message_id"], time.monotonic() - t0, text[:80])
     return text
 

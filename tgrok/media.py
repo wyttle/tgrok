@@ -1,4 +1,4 @@
-"""消息里的媒体：给模型的图片 data URL、交给 Gemini 看/听的视频语音、看不到内容时的文字说明，以及相册缓存。"""
+"""消息里的媒体：给模型的图片 data URL、交给 viewer 看/听的视频语音、看不到内容时的文字说明，以及相册缓存。"""
 
 import asyncio
 import base64
@@ -18,7 +18,7 @@ logger = logging.getLogger(__name__)
 # key = (chat_id, media_group_id)，value = [{file_id, mime, message_id}]
 album_cache: "OrderedDict[tuple[int, str], list[dict]]" = OrderedDict()
 
-# 主模型看不到/听不到、但可以交给 GEMINI_MEDIA_MODEL 的媒体：bot 被叫到时登记，watch_media 工具按
+# 主模型看不到/听不到、但可以交给 viewer 的媒体：bot 被叫到时登记，watch_media 工具按
 # media_id（就是消息 id）取出来下载。key = (chat_id, message_id)，value = media_entry() + bot
 watch_cache: "OrderedDict[tuple[int, int], dict]" = OrderedDict()
 WATCH_CACHE_SIZE = 300
@@ -64,8 +64,8 @@ def describe(entry: dict) -> str:
 
 
 def can_watch() -> bool:
-    """watch_media 只在配了 Gemini 媒体模型、且主模型走 bot 工具循环时可用。"""
-    return bool(config.GEMINI_MEDIA_MODEL) and llm.adapter.supports_tool_loop
+    """watch_media 只在 viewer 能用、且主模型走 bot 工具循环时可用。"""
+    return viewer.enabled() and llm.adapter.supports_tool_loop
 
 
 def _too_large(entry: dict) -> bool:
@@ -79,7 +79,7 @@ def transcript(m: Message) -> str | None:
 
 
 def media_note(m: Message) -> str | None:
-    """媒体消息给模型的说明：预读好了就直接附上转述；否则能交给 Gemini 看时给出 media_id，
+    """媒体消息给模型的说明：预读好了就直接附上转述；否则能交给 viewer 看时给出 media_id，
     看不了就明说看不到。普通文件给出 read_file 用的编号。贴纸带上它的 emoji（看不到图时也能猜出情绪）。
     开启视觉的普通图片返回 None（图片本身会发给模型）。"""
     entry = media_entry(m)
@@ -104,8 +104,8 @@ def media_note(m: Message) -> str | None:
 
 
 def prefetch(bot, m: Message | None) -> asyncio.Task | None:
-    """配了 GEMINI_MEDIA_MODEL 时，消息里的视频、语音等在后台先完整转述一遍（同一个文件只做一次）。"""
-    entry = media_entry(m) if m is not None and config.GEMINI_MEDIA_MODEL and config.MEDIA_PREFETCH else None
+    """viewer 能用时，消息里的视频、语音等在后台先完整转述一遍（同一个文件只做一次）。"""
+    entry = media_entry(m) if m is not None and viewer.enabled() and config.MEDIA_PREFETCH else None
     if entry is None or _too_large(entry) or (entry["seconds"] or 0) > PREFETCH_MAX_SECONDS:
         return None
     ref = {**entry, "bot": bot}
@@ -173,6 +173,10 @@ def sniff_mime(data: bytes, fallback: str) -> str:
     return fallback
 
 
+def to_data_url(data: bytes, mime: str) -> str:
+    return f"data:{sniff_mime(data, mime)};base64," + base64.b64encode(data).decode()
+
+
 def remember_album(msg: Message) -> None:
     """记录相册成员消息的图片引用（被动收集，与是否 @bot 无关）。"""
     if not msg.media_group_id:
@@ -221,7 +225,7 @@ async def image_data_urls(bot, *messages: Message | None) -> list[list[str]]:
         except Exception:
             logger.exception("下载图片失败 file_id=%s", entry["file_id"])
             return None
-        return f"data:{sniff_mime(data, entry['mime'])};base64," + base64.b64encode(data).decode()
+        return to_data_url(data, entry["mime"])
 
     # 相册多图并发下载：每张图都是 get_file + 下载两次往返，串行时首字延迟随图片数线性增长
     refs = refs[:config.MAX_IMAGES]

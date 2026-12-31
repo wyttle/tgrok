@@ -292,6 +292,16 @@ STRINGS = {
             "- 声音：背景音乐、音效、语气和情绪\n"
             "只写实际看到、听到的；听不清、看不清就明说，不要猜测出处或真假。"
         ),
+        "watch_speech": "说话内容（机器转写，同音字和专有名词可能有错）：",
+        "watch_speech_cut": "（太长，后面的没有听完）",
+        "watch_no_speech": "（没有听出说话；背景音乐和音效分辨不了）",
+        "watch_frames": "画面（均匀截取的 {n} 帧，帧与帧之间的动作看不到）：",
+        "watch_no_frames": "（画面没有看成）",
+        "watch_frames_prompt": (
+            "这些图是从{what}里按时间先后截的，分别在 {when}。机器转写的说话内容（可能有错字）：\n{speech}\n\n"
+            "先根据画面回答这个问题：{question}\n再写清楚：场景、人物和动作、前后变化，出现的字幕和文字照抄。"
+            "字幕能看出转写哪里写错了就指出来。只写看到的，看不清就明说，不要猜出处和真假。"
+        ),
         "watch_question": "它想知道：{question}",
         "watch_default": "完整描述这段内容。",
         "watch_unknown": "（找不到这个 media_id 对应的媒体，可能 bot 重启过或已经过期；请对方重新发一次。）",
@@ -413,7 +423,10 @@ STRINGS = {
         "x_author": "X 帖子，{name}（@{handle}），{when}：",
         "x_replying": "（回复 @{handle}）",
         "x_photos": "[配图 {n} 张]",
-        "x_video": "[视频，{n} 秒。只能取到封面，视频内容没有看到]",
+        "x_video": "[视频，{n} 秒]",
+        "x_video_name": "X 上的视频",
+        "x_video_seen": "视频内容（另一个模型看过后的转述）：",
+        "x_video_unseen": "（视频没看成，只有封面。跟对方说明没看到视频内容，不要猜）",
         "x_note": "[社区笔记：{text}]",
         "x_article": "[长文]《{title}》",
         "x_quote": "它引用的帖子：",
@@ -835,6 +848,18 @@ STRINGS = {
             "Only describe what you actually see and hear; say so when something is unclear, and don't guess "
             "where it's from or whether it's real."
         ),
+        "watch_speech": "What is said (machine transcript; similar-sounding words and names may be wrong):",
+        "watch_speech_cut": "(too long; the rest was not listened to)",
+        "watch_no_speech": "(no speech was detected; music and sound effects can't be told apart)",
+        "watch_frames": "What is shown ({n} evenly spaced frames; motion between them is not visible):",
+        "watch_no_frames": "(the picture was not viewed)",
+        "watch_frames_prompt": (
+            "These images are frames taken in order from {what}, at {when}. Machine transcript of what is said (may "
+            "contain wrong words):\n{speech}\n\nFirst answer this from the images: {question}\nThen describe the scene, "
+            "the people and what they do, and what changes, copying subtitles and other text exactly. If subtitles show "
+            "that the transcript got something wrong, point it out. Write only what you see, say so when something is "
+            "unclear, and don't guess where it comes from or whether it's real."
+        ),
         "watch_question": "It wants to know: {question}",
         "watch_default": "Describe this fully.",
         "watch_unknown": "(no media found for this media_id; the bot may have restarted or it expired. Ask them to "
@@ -974,7 +999,10 @@ STRINGS = {
         "x_author": "X post by {name} (@{handle}), {when}:",
         "x_replying": "(replying to @{handle})",
         "x_photos": "[{n} picture(s)]",
-        "x_video": "[video, {n}s. Only its cover is available; the video itself was not viewed]",
+        "x_video": "[video, {n}s]",
+        "x_video_name": "a video on X",
+        "x_video_seen": "What the video shows (another model's account):",
+        "x_video_unseen": "(the video wasn't viewed; only its cover is available. Say so; don't guess what it shows)",
         "x_note": "[community note: {text}]",
         "x_article": "[article] {title}",
         "x_quote": "The post it quotes:",

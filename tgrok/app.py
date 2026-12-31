@@ -9,7 +9,7 @@ from telegram import BotCommand, BotCommandScopeChat, Update
 from telegram.error import TelegramError
 from telegram.ext import Application, CallbackQueryHandler, CommandHandler, ContextTypes, MessageHandler
 
-from . import config, logs, memory
+from . import config, logs, memory, viewer
 from .chat import on_button
 from .commands import COMMANDS
 from .handlers import MESSAGE_FILTER, handle_message
@@ -73,8 +73,8 @@ def _log_startup() -> None:
                     config.GEMINI_SEARCH_MODEL)
     if config.GEMINI_HELPER_MODEL:
         logger.info("Gemini 帮手模型 %s：记忆整理", config.GEMINI_HELPER_MODEL)
-    if config.GEMINI_MEDIA_MODEL and config.MEDIA_PREFETCH:
-        logger.info("媒体预读已开启：视频语音一出现就由 %s 在后台转述", config.GEMINI_MEDIA_MODEL)
+    if viewer.enabled() and config.MEDIA_PREFETCH:
+        logger.info("媒体预读已开启：视频语音一出现就由 %s 在后台转述", viewer.model_name())
     image_gen = config.image_gen_endpoint()
     if image_gen is not None:
         logger.info("生成图片已开启：接口: %s, 模型: %s，每人每天 %s", image_gen.base_url, image_gen.model,

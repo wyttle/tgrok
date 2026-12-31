@@ -14,7 +14,7 @@ bot 会结合被引用的消息内容，调用你本地的 LLM 模型（或任�
 - **图片理解**：搭配视觉模型可以对群里的图片和贴纸提问；没开视觉时回复 bot 一个贴纸也会接话（模型能看到贴纸对应的 emoji）
 - **看视频、听语音**：配上 `GEMINI_MEDIA_MODEL` 后，视频、GIF、圆形视频、语音和音频交给 Gemini 看/听，转写和画面描述交给主模型（主模型不用支持视觉）
 - **联网搜索**：模型可通过 `web_search` 工具自主联网搜索实时信息再回答、附来源（Tavily / DuckDuckGo / SearXNG / Serper 可选）
-- **读 X 帖子**：`open_url` 遇到 X（推特）的帖子链接时，通过 fxtwitter 读出正文、引用、长文和配图（配图要开 `ENABLE_VISION`）；视频只能看到封面
+- **读 X 帖子**：`open_url` 遇到 X（推特）的帖子链接时，通过 fxtwitter 读出正文、引用、长文和配图（配图要开 `ENABLE_VISION`）；配了 `GEMINI_MEDIA_MODEL` 或 `WHISPER_MODEL` 时也看 3 分钟以内的视频
 - **计算器**：内置 `calculate` 工具，模型可以用它核对算术、百分比、单位换算和日期推算，不靠心算（无需配置）
 - **发图**：需要给人看图时（对方要图、问长什么样），模型调用 `send_image`，给图片直链（用 `open_url` 读过的网页会列出页面里的图片）或者给关键词让 bot 搜图；搜到的候选图配了 `IMAGE_CAPTION_MODEL` 或 `GEMINI_MEDIA_MODEL` 时先让看图模型确认对题，图片跟在文字回复后面发出。下载只走公网地址（每次跳转都重新校验）、必须真是图片、不超过 10MB，一条回复最多 4 张
 - **画图和改图**：配了 `IMAGE_GEN_MODEL` 时，模型用 `generate_image` 按描述画图，或者改对方附的图、群里的图、它自己发过的图；回复 bot 发的图说「改成……」就能接着改
@@ -104,7 +104,8 @@ python bot.py
 | `SLANG_MAX_ENTRIES` | 梗词典条目上限，超出淘汰最久没用到的 | `500` |
 | `ENABLE_VISION` | 图片理解（需模型支持视觉输入） | `false` |
 | `GEMINI_MEDIA_MODEL` | 看视频、听语音用的 Gemini 模型；没开视觉时图片也交给它看。走 `GEMINI_BASE_URL` / `GEMINI_API_KEY` | （空） |
-| `MEDIA_PREFETCH` | 视频语音一出现就让 Gemini 在后台转述，问到时直接带上 | `true` |
+| `WHISPER_MODEL` | 没有 Gemini 时看视频、听语音的替代：说话在本机用 faster-whisper 转写（如 `small`，运行时约占 0.7GB 内存），画面截 8 帧交给 `IMAGE_CAPTION_MODEL` 看。配了 `GEMINI_MEDIA_MODEL` 就不用它；模型第一次用时下载到 `WHISPER_DIR` | （空） |
+| `MEDIA_PREFETCH` | 视频语音一出现就在后台转述，问到时直接带上 | `true` |
 | `IMAGE_CAPTION_MODEL` | 群图快读：群里每张图一出现就让这个便宜的看图模型一两句话说清是什么，写进最近群聊；有人问到时主模型用 `view_image` 看原图。协议、地址、key 留空沿用备用模型的（`IMAGE_CAPTION_PROTOCOL` / `_BASE_URL` / `_API_KEY` / `_EXTRA_BODY` 可单独设）。留空不快读（图片照样有编号，能用 `view_image` 看） | （空） |
 | `IMAGE_GEN_MODEL` | 生成图片用的模型（如 `gpt-image-2`），走 OpenAI 的 `/images/generations` 和 `/images/edits`。地址、key 留空沿用备用模型的，再没有就沿用主模型的（`IMAGE_GEN_BASE_URL` / `IMAGE_GEN_API_KEY` 可单独设）。留空关闭 | （空） |
 | `IMAGE_GEN_DAILY` | 每人每天最多画几张（按 `BOT_TZ` 的零点算），管理员不限；`0` 都不限 | `10` |
@@ -206,7 +207,8 @@ python bot.py
 - 用 Gemini 原生接口（`GEMINI_BASE_URL`，留空连 Google 官方；key 用 `GEMINI_API_KEY`，留空复用 `LLM_API_KEY`），和 grounding 搜索共用
 - 官方 Bot API 只能下载 20MB 以内的文件，更大的会告诉主模型「看不了」
 - 主模型走 `LLM_PROTOCOL=gemini` 时没有 bot 工具循环，这个功能不生效
-- 没配 `GEMINI_MEDIA_MODEL` 时，主模型会被明确告知「看不到也听不到」，不会凭说明瞎编内容
+- 没有 Gemini 时可以设 `WHISPER_MODEL=small`：说话在本机转写（一次一个，最多转写 75 秒，听不完会注明），画面截 8 帧交给 `IMAGE_CAPTION_MODEL`；音乐、音效和帧之间的动作看不到
+- 两个都没配时，主模型会被明确告知「看不到也听不到」，不会凭说明瞎编内容
 - 媒体会发给 Gemini 服务；bot 重启后旧消息里的媒体要重新发一次才能看
 - **预读**：bot 收到的视频、语音等（包括没叫它的群消息）一出现就在后台让 Gemini 完整转述，同一个文件只做一次，最多同时 4 个。之后有人引用它提问，或者问「他刚才语音说啥」，转述直接写在提问里，主模型不用再调工具等一轮；转述还没好时 `watch_media` 等这一份，不重复请求。旁听群里的语音视频记进原始记录时也带上转述
 

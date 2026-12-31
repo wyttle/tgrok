@@ -1,12 +1,21 @@
 """视频、语音等交给 Gemini 看/听：消息里的说明、watch_media 工具、看不了时的降级、旁听记录。"""
 
+import asyncio
+import base64
+import io
+import sys
+
+import av
+import numpy as np
 import pytest
+from PIL import Image
 from fakes import BOT_USER, CTX, NOW, FakeMsg, capture_replies, chunk_text, chunk_tool, group, ns, run, stream_of, \
     update_of, use_model, user
 from telegram import Message, MessageEntity, Update, Video, Voice
 
-from tgrok import chat, config, handlers, media, tg_auth, tools, viewer
+from tgrok import captions, chat, config, handlers, listen, media, tg_auth, tools, viewer
 from tgrok.i18n import t
+from tgrok.llm import RoundResult
 from tgrok.llm import gemini as llm_gemini
 from tgrok.memory import store
 
@@ -122,6 +131,99 @@ def test_oversized_unknown_or_failed_media_is_reported_as_not_viewed(gemini):
     replies.append(RuntimeError("503"))
     outcome = run(watch.run({"media_id": 31, "question": "拍的啥"}, CHAT))
     assert not outcome.ok and outcome.content == t("watch_failed", error="RuntimeError")
+
+
+def _clip(seconds=4, sound=True):
+    """红、蓝各半的小视频，可以带一段正弦音。"""
+    out = io.BytesIO()
+    with av.open(out, "w", format="mp4") as box:
+        video = box.add_stream("mpeg4", rate=10)
+        video.width, video.height, video.pix_fmt = 64, 48, "yuv420p"
+        audio = box.add_stream("aac", rate=16000, layout="mono") if sound else None
+        for i in range(seconds * 10):
+            picture = np.zeros((48, 64, 3), np.uint8)
+            picture[..., 0 if i < seconds * 5 else 2] = 255
+            box.mux(video.encode(av.VideoFrame.from_ndarray(picture, format="rgb24")))
+        box.mux(video.encode(None))
+        if audio:
+            wave = (np.sin(np.arange(seconds * 16000) * 0.1) * 9000).astype(np.int16)[None, :]
+            frame = av.AudioFrame.from_ndarray(wave, format="s16", layout="mono")
+            frame.sample_rate = 16000
+            box.mux(audio.encode(frame))
+            box.mux(audio.encode(None))
+    return out.getvalue()
+
+
+def test_listen_decodes_sound_and_frames_across_the_whole_clip():
+    clip = _clip()
+    assert abs(len(listen.pcm(clip)) / listen.SAMPLE_RATE - 4) < 0.3
+    shots = listen.frames(clip)
+    assert len(shots) == listen.FRAMES and shots[0][0] == 0 and shots[-1][0] == 3
+    first, last = (Image.open(io.BytesIO(base64.b64decode(jpeg))).convert("RGB").getpixel((32, 24))
+                   for _, jpeg in (shots[0], shots[-1]))
+    assert first[0] > 150 > first[2] and last[2] > 150 > last[0]  # 前半红、后半蓝
+    assert listen.pcm(_clip(sound=False)) is None
+
+
+@pytest.fixture
+def local(monkeypatch):
+    """没有 Gemini，用本机转写：假的转写结果 heard 和快读模型。"""
+    config.WHISPER_MODEL = "small"
+    heard = {"speech": [[0, "周五晚上"], [3, "八点开黑"]], "cut": False, "audio": True, "frames": []}
+    shown = []
+
+    async def fake_listen(data):
+        return heard
+
+    class Vision:
+        model = "cheap-vision"
+
+        async def run_round(self, history, tools_, on_text):
+            shown.append(history[0]["content"])
+            return RoundResult(content="两个人坐在电脑前")
+
+    monkeypatch.setattr(viewer, "_listen", fake_listen)
+    monkeypatch.setattr(captions, "_adapter", Vision())
+    return heard, shown
+
+
+def test_voice_and_video_are_understood_without_gemini(local):
+    # 线上：Gemini 渠道没了以后，视频和语音近两个月一直看不了
+    heard, shown = local
+    voice = Message(60, NOW, group(CHAT), from_user=user(6, "小李"), voice=Voice("v", "u60", 8))
+
+    async def scenario():
+        await media.prefetch(CTX.bot, voice)
+        return media.media_note(voice)
+
+    note = run(scenario())
+    assert "[0s] 周五晚上\n[3s] 八点开黑" in note and not shown  # 语音没有画面，不找看图模型
+
+    heard["frames"] = [[1, "AAAA"], [5, "BBBB"]]
+    text = run(viewer.look(b"x", "video/mp4", "视频（8 秒）", "他们在干嘛"))
+    assert "八点开黑" in text and "两个人坐在电脑前" in text
+    prompt, *images = shown[0]
+    assert "他们在干嘛" in prompt["text"] and "1s, 5s" in prompt["text"] and "八点开黑" in prompt["text"]
+    assert [i["image_url"]["url"][-4:] for i in images] == ["AAAA", "BBBB"]
+
+
+def test_a_listener_that_never_finishes_is_killed(monkeypatch):
+    config.WHISPER_MODEL = "small"
+    started = []
+    real = asyncio.create_subprocess_exec
+
+    async def hang(*args, **kw):
+        started.append(await real(sys.executable, "-c", "import time; time.sleep(60)", **kw))
+        return started[0]
+
+    async def fetch():
+        return b"x", "audio/ogg"
+
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", hang)
+    monkeypatch.setattr(viewer, "TIMEOUT", 0.5)
+    with pytest.raises(TimeoutError):
+        run(viewer.look_at(fetch, "语音", "?"))
+    assert started[0].returncode is not None
 
 
 def test_overheard_voice_is_logged_with_a_tag():

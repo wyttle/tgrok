@@ -6,7 +6,6 @@
 """
 
 import asyncio
-import base64
 import logging
 from contextvars import ContextVar
 from dataclasses import dataclass
@@ -57,8 +56,8 @@ async def _check(image: Image, query: str) -> bool | None:
     question = t("image_check", query=query)
     if not captions.available():
         return await viewer.check(image.data, image.mime, question)
-    url = f"data:{image.mime};base64," + base64.b64encode(image.data).decode()
-    return viewer.verdict(await captions.look(url, t("image_check_system") + "\n" + question))
+    url = media.to_data_url(image.data, image.mime)
+    return viewer.verdict(await captions.look([url], t("image_check_system") + "\n" + question))
 
 
 async def _matches(image: Image, query: str) -> bool | None:

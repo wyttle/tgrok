@@ -1,9 +1,9 @@
-"""watch_media：让 Gemini 看/听群里的视频、GIF、语音和音频（主模型看不到图时也包括图片），把转写和画面描述交给主模型。"""
+"""watch_media：看/听群里的视频、GIF、语音和音频（主模型看不到图时也包括图片），把转写和画面描述交给主模型。"""
 
 import asyncio
 import logging
 
-from .. import config, media, viewer
+from .. import media, viewer
 from ..i18n import t
 from . import Outcome, Tool, failed, human_chars
 
@@ -15,7 +15,7 @@ class WatchMediaTool(Tool):
     description = (
         "Watch or listen to a video, GIF, round video message, voice message, or audio file "
         "(or an image, if you can't see images) that someone sent in this chat. You can't perceive it "
-        "yourself: a Gemini model views it and returns a transcript of everything said plus a description "
+        "yourself: other models view it and return a transcript of what is said plus a description "
         "of what is shown. Pass the media_id from the note in the message and a specific question."
     )
     parameters = {
@@ -31,7 +31,7 @@ class WatchMediaTool(Tool):
     }
 
     def enabled(self) -> bool:
-        return bool(config.GEMINI_MEDIA_MODEL)
+        return viewer.enabled()
 
     def prompt_note(self) -> str:
         return t("watch_system_prompt")
@@ -59,7 +59,7 @@ class WatchMediaTool(Tool):
             if text:
                 logger.info("watch_media 用预读的转述（%s）", what)
                 return Outcome(text + "\n\n" + t("watch_prefetched_hint"), True, t("res_chars", k=human_chars(len(text))))
-        logger.info("Gemini 查看媒体 (%s) %s: %s", config.GEMINI_MEDIA_MODEL, what, question)
+        logger.info("查看媒体 (%s) %s: %s", viewer.model_name(), what, question)
         try:
             text = await viewer.look_at(lambda: media.download(entry), what, question)
         except TimeoutError:

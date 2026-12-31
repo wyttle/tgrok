@@ -366,12 +366,22 @@ def _page_images(page: str, base: str) -> list[str]:
 
 
 IMAGE_MAX_BYTES = 10 * 1024 * 1024  # Telegram 照片上限 10MB
+VIDEO_MAX_BYTES = 20 * 1024 * 1024
 IMAGE_REDIRECTS = 5
 
 
 async def fetch_image(url: str) -> tuple[bytes, str]:
-    """下载一张公网图片，返回（内容, Content-Type）。每次重定向都重新校验地址（不让跳转把请求带到内网），
-    边下边数大小，超过上限就停；不是图片、太大或下载失败时抛 WebError。"""
+    """下载一张公网图片，返回（内容, Content-Type）。"""
+    return await _fetch_file(url, "image/", IMAGE_MAX_BYTES)
+
+
+async def fetch_video(url: str) -> tuple[bytes, str]:
+    return await _fetch_file(url, "video/", VIDEO_MAX_BYTES)
+
+
+async def _fetch_file(url: str, kind: str, limit: int) -> tuple[bytes, str]:
+    """下载公网上的图片或视频。每次重定向都重新校验地址（不让跳转把请求带到内网），
+    边下边数大小，超过上限就停；类型不对、太大或下载失败时抛 WebError。"""
     url = (url or "").strip()
     headers = {"User-Agent": "Mozilla/5.0 (compatible; tgrok-bot/1.0)"}
     for _ in range(IMAGE_REDIRECTS + 1):
@@ -386,18 +396,18 @@ async def fetch_image(url: str) -> tuple[bytes, str]:
                         continue
                     resp.raise_for_status()
                     ctype = (resp.headers.get("content-type") or "").split(";")[0].strip().lower()
-                    if ctype and not ctype.startswith("image/"):
+                    if ctype and not ctype.startswith(kind):
                         raise WebError(t("image_not_image", ctype=ctype))
                     data = bytearray()
                     async for chunk in resp.aiter_bytes():
                         data += chunk
-                        if len(data) > IMAGE_MAX_BYTES:
+                        if len(data) > limit:
                             raise WebError(t("image_too_large"))
                     return bytes(data), ctype
         except WebError:
             raise
         except Exception as e:
-            logger.warning("下载图片失败 %s: %s", url, type(e).__name__)
+            logger.warning("下载文件失败 %s: %s", url, type(e).__name__)
             raise WebError(t("image_fetch_error", error=type(e).__name__)) from None
     raise WebError(t("image_fetch_error", error="too many redirects"))
 

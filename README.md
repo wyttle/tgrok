@@ -15,7 +15,7 @@ message — powered by your own local LLM or any OpenAI-compatible API.
 - **Image understanding**: with a vision-capable model, ask about photos and stickers sent in the group. Replying to the bot with a sticker gets a reply even without vision (the model sees the sticker's emoji)
 - **Videos and voice messages**: with `GEMINI_MEDIA_MODEL` set, Gemini watches videos, GIFs, round videos, voice messages, and audio and hands the main model a transcript and description (the main model needs no vision)
 - **Web search**: the model can search the internet on its own via a `web_search` tool and answer with sources (Tavily / DuckDuckGo / SearXNG / Serper)
-- **X posts**: for links to X (Twitter) posts, `open_url` reads the text, quoted post, article, and pictures through fxtwitter (pictures need `ENABLE_VISION`); for videos only the cover is visible
+- **X posts**: for links to X (Twitter) posts, `open_url` reads the text, quoted post, article, and pictures through fxtwitter (pictures need `ENABLE_VISION`); with `GEMINI_MEDIA_MODEL` or `WHISPER_MODEL` it also watches videos up to 3 minutes
 - **Calculator**: a built-in `calculate` tool lets the model check arithmetic, percentages, unit conversions, and date math instead of guessing (no setup needed)
 - **Sending pictures**: when a picture helps (someone asks for one, or what something looks like), the model calls `send_image` with a direct image link (pages read with `open_url` list their images) or a search query; search results are checked by a vision model (with `IMAGE_CAPTION_MODEL` or `GEMINI_MEDIA_MODEL`) and the picture is sent right after the text reply. Downloads only follow public addresses (each redirect is re-checked), must really be an image, and are capped at 10 MB; at most 4 per reply
 - **Drawing and editing pictures**: with `IMAGE_GEN_MODEL` set, the model uses `generate_image` to draw from a description or to edit images people attached, images in the group, and ones it sent earlier; reply to a picture from the bot with what to change to keep editing it
@@ -107,6 +107,7 @@ Add the bot to a group, then reply to any message with `@your_bot_username is th
 | `SLANG_MAX_ENTRIES` | max glossary entries; the least recently used are dropped | `500` |
 | `ENABLE_VISION` | image understanding (vision-capable models) | `false` |
 | `GEMINI_MEDIA_MODEL` | Gemini model that watches videos and listens to voice messages; also views images when vision is off. Uses `GEMINI_BASE_URL` / `GEMINI_API_KEY` | (empty) |
+| `WHISPER_MODEL` | for videos and voice messages without Gemini: speech is transcribed on this machine with faster-whisper (e.g. `small`, about 0.7 GB of memory while running) and `IMAGE_CAPTION_MODEL` looks at 8 frames. Ignored when `GEMINI_MEDIA_MODEL` is set; the model is downloaded to `WHISPER_DIR` on first use | (empty) |
 | `MEDIA_PREFETCH` | transcribe videos and voice messages in the background as soon as they appear | `true` |
 | `IMAGE_CAPTION_MODEL` | cheap vision model that describes every group image in a sentence or two as it appears, so the recent chat says what each image is; the reply model opens the original with `view_image` when someone asks about it. Protocol, URL and key default to the fallback model's (`IMAGE_CAPTION_PROTOCOL` / `_BASE_URL` / `_API_KEY` / `_EXTRA_BODY` override them). Empty = no quick read (images still get a number for `view_image`) | (empty) |
 | `IMAGE_GEN_MODEL` | model for generating images (e.g. `gpt-image-2`), called through the OpenAI `/images/generations` and `/images/edits` endpoints. URL and key default to the fallback model's, then the main model's (`IMAGE_GEN_BASE_URL` / `IMAGE_GEN_API_KEY` override them). Empty = off | (empty) |
@@ -213,7 +214,8 @@ a cloud API, images leave your server.
 - uses the native Gemini API (`GEMINI_BASE_URL`, empty = Google; key `GEMINI_API_KEY`, empty = reuse `LLM_API_KEY`), shared with grounded search
 - the official Bot API only lets bots download files up to 20 MB; larger ones are reported to the main model as too large to view
 - with `LLM_PROTOCOL=gemini` there is no bot tool loop, so this doesn't apply
-- without `GEMINI_MEDIA_MODEL` the main model is told plainly that it can't see or hear the media, so it doesn't make up the content
+- without Gemini, set `WHISPER_MODEL=small`: speech is transcribed on this machine (one at a time, at most 75 seconds of work; it says so when it didn't finish) and `IMAGE_CAPTION_MODEL` looks at 8 frames. Music, sound effects, and motion between frames are lost
+- with neither, the main model is told plainly that it can't see or hear the media, so it doesn't make up the content
 - media are sent to the Gemini service; after a bot restart, media in old messages must be sent again to be viewed
 - **Prefetch**: every video, voice message, etc. the bot receives (including group messages that don't mention it) is transcribed in the background right away, once per file and at most 4 at a time. When someone later quotes it or asks "what did he just say in that voice message", the transcript is already in the question and the main model needs no tool round; if it isn't ready yet, `watch_media` waits for that same job instead of asking again. Voice and video messages in observed groups are logged with their transcript
 

@@ -118,6 +118,9 @@ GEMINI_SEARCH_COOLDOWN = 600.0  # grounding 配额超限（429）后改用普通
 # 看媒体：视频、GIF、语音、音频（没开视觉时也包括图片）由主模型调用 watch_media 交给这个 Gemini 模型看/听，
 # 转述给主模型；留空关闭。同样用 GEMINI_BASE_URL / GEMINI_API_KEY
 GEMINI_MEDIA_MODEL = _str("GEMINI_MEDIA_MODEL")
+# 没有 Gemini 时的替代：说话用本机的 faster-whisper 转写（填模型名，如 small），画面截几帧交给 IMAGE_CAPTION_MODEL 看。
+# 配了 GEMINI_MEDIA_MODEL 就不用它。模型第一次用时下载，默认放在白名单文件旁的 whisper/
+WHISPER_MODEL = _str("WHISPER_MODEL")
 
 # ---- 备用模型 ----
 # 主模型出错且这条回复还没输出正文时，改用备用模型并在回复末尾注明。留空 LLM_FALLBACK_MODEL 不启用；
@@ -297,6 +300,8 @@ WHITELIST_FILE = Path(_str("WHITELIST_FILE") or Path(__file__).with_name("allowe
 #   原始记录：bot 见到的问答和旁听群的消息存进 SQLite 全文索引，模型用 recall 工具查原话，保留 MEMORY_ARCHIVE_DAYS 天
 #   精选条目：群笔记 + 每个人的档案，一条一条存；模型在聊天中用 memory 工具增改删，后台定期按新记录整理
 #   新对话开头注入群笔记、提问者和被引用者的档案
+WHISPER_DIR = Path(_str("WHISPER_DIR") or WHITELIST_FILE.with_name("whisper"))
+ROOT = Path(__file__).resolve().parent.parent  # 仓库根目录，python -m tgrok.listen 从这里起
 MEMORY_ENABLED = _bool("MEMORY_ENABLED", True)
 # bot 的 SQLite 数据库：长期记忆，以及（不管记忆开没开）追问用的对话历史、最近群聊和用量统计
 MEMORY_DB = Path(_str("MEMORY_DB") or WHITELIST_FILE.with_name("memory.db"))

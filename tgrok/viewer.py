@@ -1,12 +1,18 @@
-"""让 Gemini 看/听媒体（GEMINI_MEDIA_MODEL）：watch_media 工具和后台预读共用。
+"""看/听媒体，转述成文字：watch_media 工具、后台预读和 X 视频共用。两种办法：
 
-后台预读：群里一出现视频、语音等就先让 Gemini 完整转述一遍，按 Telegram 的 file_unique_id 缓存。
+- GEMINI_MEDIA_MODEL：整段交给 Gemini。
+- WHISPER_MODEL（没配 Gemini 时用）：说话在本机转写，画面截几帧交给快读模型（IMAGE_CAPTION_MODEL）看，见 listen。
+
+后台预读：群里一出现视频、语音等就先完整转述一遍，按 Telegram 的 file_unique_id 缓存。
 有人问到时转述多半已经好了，直接放进提问里，主模型不用再调工具、多等一轮；还没好时工具接着等这一份，
 不重新下载、不重复请求。
 """
 
 import asyncio
+import json
 import logging
+import os
+import sys
 import time
 from collections import OrderedDict
 from collections.abc import Awaitable, Callable
@@ -16,7 +22,8 @@ from .i18n import t
 
 logger = logging.getLogger(__name__)
 
-TIMEOUT = 120  # 下载加 Gemini 处理的总时长上限（秒）
+TIMEOUT = 120  # 下载加处理的总时长上限（秒）；本机转写排队的时间不算
+LISTEN_SECONDS = 75  # 本机转写最多花多久，没听完的部分注明
 RESULT_CHARS = 6000  # 一份转述的长度上限
 MAX_OUTPUT_TOKENS = 8192  # 思考型 Gemini 的思考也算在里面，给少了正文会被截断
 JOBS_KEEP = 500  # 缓存的转述份数
@@ -27,6 +34,24 @@ Fetch = Callable[[], Awaitable[tuple[bytes, str]]]
 _jobs: "OrderedDict[str, asyncio.Task]" = OrderedDict()
 _used: set[str] = set()  # 转述已经交给过主模型的媒体：之后的 watch_media 按具体问题重新看
 _slots: tuple[asyncio.AbstractEventLoop, asyncio.Semaphore] | None = None
+_listening: tuple[asyncio.AbstractEventLoop, asyncio.Lock] | None = None
+
+
+def enabled() -> bool:
+    return bool(config.GEMINI_MEDIA_MODEL or config.WHISPER_MODEL)
+
+
+def model_name() -> str:
+    return config.GEMINI_MEDIA_MODEL or f"whisper-{config.WHISPER_MODEL}"
+
+
+def _listen_lock() -> asyncio.Lock:
+    """本机转写一次只跑一个：每个要占几百 MB 内存和大半 CPU。"""
+    global _listening
+    loop = asyncio.get_running_loop()
+    if _listening is None or _listening[0] is not loop:
+        _listening = (loop, asyncio.Lock())
+    return _listening[1]
 
 
 def _semaphore() -> asyncio.Semaphore:
@@ -53,8 +78,52 @@ async def _generate(**kwargs):
     return resp
 
 
+async def _listen(data: bytes) -> dict:
+    """在子进程里转写说话、截取画面（见 listen）；被取消或超时时杀掉它。"""
+    env = {**os.environ, "HF_HOME": os.environ.get("HF_HOME") or str(config.WHISPER_DIR)}
+    proc = await asyncio.create_subprocess_exec(
+        sys.executable, "-m", "tgrok.listen", config.WHISPER_MODEL, str(LISTEN_SECONDS), env=env,
+        cwd=config.ROOT, stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
+    try:
+        out, err = await proc.communicate(data)
+    finally:
+        if proc.returncode is None:
+            proc.kill()
+            await proc.wait()
+    if proc.returncode:
+        raise RuntimeError("listen: " + " ".join(err.decode("utf-8", "replace").split())[-300:])
+    return json.loads(out)
+
+
+async def _look_locally(data: bytes, mime: str, what: str, question: str) -> str:
+    from . import captions, media
+
+    if mime.startswith("image/"):
+        return await captions.look([media.to_data_url(data, mime)], question) if captions.available() else ""
+    t0 = time.monotonic()
+    heard = await _listen(data)
+    usage.record("media", model_name(), 0, 0, time.monotonic() - t0)
+    speech = "\n".join(f"[{at}s] {text}" for at, text in heard["speech"])
+    parts = []
+    if speech:
+        parts.append(t("watch_speech") + "\n" + speech + ("\n" + t("watch_speech_cut") if heard["cut"] else ""))
+    elif heard["audio"]:
+        parts.append(t("watch_no_speech"))
+    if heard["frames"]:
+        seen = ""
+        if captions.available():
+            when = ", ".join(f"{at}s" for at, _ in heard["frames"])
+            seen = await captions.look([f"data:image/jpeg;base64,{jpeg}" for _, jpeg in heard["frames"]],
+                                       t("watch_frames_prompt", what=what, when=when, question=question,
+                                         speech=speech[:RESULT_CHARS // 2] or t("watch_no_speech")))
+        parts.append(t("watch_frames", n=len(heard["frames"])) + "\n" + seen if seen else t("watch_no_frames"))
+    return "\n\n".join(parts)[:RESULT_CHARS]
+
+
 async def look(data: bytes, mime: str, what: str, question: str) -> str:
-    """一次 Gemini 调用：看/听这段媒体，按问题转述；空回复返回空串。"""
+    """看/听这段媒体，按问题转述；空回复返回空串。"""
+    if not config.GEMINI_MEDIA_MODEL:
+        return await _look_locally(data, mime, what, question)
     from .llm import gemini as llm_gemini
 
     g = llm_gemini.gtypes
@@ -67,9 +136,15 @@ async def look(data: bytes, mime: str, what: str, question: str) -> str:
 
 
 async def look_at(fetch: Fetch, what: str, question: str) -> str:
-    async with asyncio.timeout(TIMEOUT):
-        data, mime = await fetch()
-        return await look(data, mime, what, question)
+    async def run() -> str:
+        async with asyncio.timeout(TIMEOUT):
+            data, mime = await fetch()
+            return await look(data, mime, what, question)
+
+    if config.GEMINI_MEDIA_MODEL:
+        return await run()
+    async with _listen_lock():
+        return await run()
 
 
 

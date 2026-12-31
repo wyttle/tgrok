@@ -7,7 +7,6 @@
 """
 
 import asyncio
-import base64
 import logging
 import time
 from collections import OrderedDict
@@ -92,23 +91,22 @@ def ready(uid: str | None) -> str | None:
 async def data_url(ref: dict) -> str:
     """下载登记过的图片，转成 data URL（按文件头纠正 MIME）。"""
     file = await ref["bot"].get_file(ref["file_id"])
-    data = bytes(await file.download_as_bytearray())
-    return f"data:{media.sniff_mime(data, ref['mime'])};base64," + base64.b64encode(data).decode()
+    return media.to_data_url(bytes(await file.download_as_bytearray()), ref["mime"])
 
 
 def available() -> bool:
     return _caption_adapter() is not None
 
 
-async def look(url: str, prompt: str) -> str:
-    """让快读模型看一张图（data URL），按 prompt 回答；出错照抛。"""
+async def look(urls: list[str], prompt: str) -> str:
+    """让快读模型看图（data URL），按 prompt 回答；出错照抛。"""
     adapter = _caption_adapter()
     t0 = time.monotonic()
 
     async def ignore(_):
         pass
 
-    content = [{"type": "text", "text": prompt}, {"type": "image_url", "image_url": {"url": url}}]
+    content = [{"type": "text", "text": prompt}] + [{"type": "image_url", "image_url": {"url": url}} for url in urls]
     try:
         result = await adapter.run_round([{"role": "user", "content": content}], None, ignore)
     except Exception:
@@ -124,7 +122,7 @@ async def _caption(ref: dict) -> str:
     async with _semaphore():
         try:
             async with asyncio.timeout(TIMEOUT):
-                text = (await look(await data_url(ref), t("caption_prompt")))[:CAPTION_CHARS]
+                text = (await look([await data_url(ref)], t("caption_prompt")))[:CAPTION_CHARS]
         except Exception as e:
             logger.warning("快读图片失败（消息 %s）：%s: %.200s", ref["message_id"], type(e).__name__, e)
             return ""

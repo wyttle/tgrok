@@ -6,7 +6,7 @@ import httpx
 import pytest
 from fakes import run
 
-from tgrok import config, tools, web, xposts
+from tgrok import config, tools, viewer, web, xposts
 
 POST = {"text": "这届年轻人", "author": {"name": "小王", "screen_name": "wang"}, "created_timestamp": 1798422904,
         "likes": 5, "retweets": 2, "replies": 1, "views": 99, "replying_to": None, "community_note": {"text": "图是旧的"},
@@ -51,6 +51,33 @@ def test_x_post_is_read_with_quote_article_and_pictures(monkeypatch):
 
     config.ENABLE_VISION = False
     assert len(_open("https://twitter.com/wang/status/1")) == 1
+
+
+def test_x_video_is_watched_and_said_so_when_it_is_not(monkeypatch):
+    clip = {"id": "v1", "duration": 24, "thumbnail_url": None, "formats": [
+        {"container": "m3u8", "url": "https://v/list"}, {"container": "mp4", "bitrate": 600_000, "url": "https://v/low.mp4"},
+        {"container": "mp4", "bitrate": 2_000_000, "url": "https://v/mid.mp4"},
+        {"container": "mp4", "bitrate": 25_000_000, "url": "https://v/huge.mp4"}]}
+    _x_api(monkeypatch, httpx.Response(200, json={"tweet": {**POST, "quote": None, "media": {"videos": [clip]}}}))
+    fetched = []
+
+    async def fetch_video(url):
+        fetched.append(url)
+        return b"mp4", "video/mp4"
+
+    async def look(data, mime, what, question):
+        return "他说别用记事本写代码"
+
+    monkeypatch.setattr(web, "fetch_video", fetch_video)
+    monkeypatch.setattr(viewer, "look", look)
+    assert "没看成" in _open("https://x.com/a/status/1")[0]["content"] and not fetched  # 没有能看视频的模型
+    config.WHISPER_MODEL = "small"
+    result = _open("https://x.com/a/status/1")[0]["content"]
+    assert "他说别用记事本写代码" in result and "没看成" not in result
+    assert fetched == ["https://v/mid.mp4"]  # 不超过大小上限的里面最清楚的
+    clip["duration"] = 3600
+    _x_api(monkeypatch, httpx.Response(200, json={"tweet": {**POST, "quote": None, "media": {"videos": [clip]}}}))
+    assert "没看成" in _open("https://x.com/a/status/1")[0]["content"] and len(fetched) == 1
 
 
 @pytest.mark.parametrize("response, reason", [

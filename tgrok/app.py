@@ -75,6 +75,9 @@ def _log_startup() -> None:
         logger.info("Gemini 帮手模型 %s：记忆整理", config.GEMINI_HELPER_MODEL)
     if config.GEMINI_MEDIA_MODEL and config.MEDIA_PREFETCH:
         logger.info("媒体预读已开启：视频语音一出现就由 %s 在后台转述", config.GEMINI_MEDIA_MODEL)
+    image_gen = config.image_gen_endpoint()
+    if image_gen is not None:
+        logger.info("生成图片已开启：接口: %s, 模型: %s", image_gen.base_url, image_gen.model)
     if config.SEARCH_ENABLED:
         logger.info("联网搜索已开启：provider=%s（web_search + open_url）", ",".join(config.ACTIVE_PROVIDERS))
     skipped = [p for p in config.SEARCH_PROVIDERS if p not in config.ACTIVE_PROVIDERS]

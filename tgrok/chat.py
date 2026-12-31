@@ -14,8 +14,8 @@ from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Message, Update
 from telegram.error import BadRequest
 from telegram.ext import ContextTypes
 
-from . import config, llm, logs, prompt, tools, usage
-from .tools import send_image
+from . import captions, config, llm, logs, prompt, tools, usage
+from .tools import generate_image, send_image
 from .bubble import Bubble
 from .i18n import phrases, t
 from .tg_auth import is_admin
@@ -234,7 +234,8 @@ async def stream_reply(msg: Message, history: list[dict], keep: Keep | None = No
     models = _Models()
     images: list[send_image.Image] = []
     findings: list[dict] = []
-    token = send_image.outbox.set(images)  # send_image 工具把要发的图攒到这里，正文定稿后再发
+    token = send_image.outbox.set(images)  # send_image、generate_image 把要发的图攒到这里，正文定稿后再发
+    attached_token = generate_image.attached.set(generate_image.attached_images(history))
     switch_token = tools.stop_switch.set(switch)
     try:
         try:
@@ -264,14 +265,17 @@ async def stream_reply(msg: Message, history: list[dict], keep: Keep | None = No
         # 换了备用模型就在回复末尾注明；提示只用于显示，不进对话历史
         ids, answer = await bubble.finish(models.note, draft)
         if ids and images:
-            photo_ids = await bubble.send_images(images)
-            if photo_ids:  # 记进对话历史：追问时模型知道自己发过哪些图；回复图片那条消息也能接着聊
-                ids = ids + photo_ids
-                answer += "\n\n" + t("images_sent_note", n=len(photo_ids), captions="；".join(
-                    i.caption or i.source for i in images[:len(photo_ids)]))
+            photos = await bubble.send_images(images)
+            if photos:  # 记进对话历史：追问时模型知道自己发过哪些图、能按编号接着改；回复图片那条消息也能接着聊
+                for photo in photos:
+                    captions.register(msg.get_bot(), photo)
+                ids = ids + [p.message_id for p in photos]
+                answer += "\n\n" + t("images_sent_note", n=len(photos), captions="；".join(
+                    f"#{p.message_id} {i.caption or i.source}" for p, i in zip(photos, images)))
         return ids, answer
     finally:
         send_image.outbox.reset(token)
+        generate_image.attached.reset(attached_token)
         tools.stop_switch.reset(switch_token)
         active_generations.pop(gen_id, None)
 

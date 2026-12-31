@@ -102,7 +102,11 @@ class FakeMsg:
 
     def _sent_media(self, kind, content, caption):
         self.media.append((kind, content, caption))
-        return ns(message_id=900 + len(self.media))
+        return self._photo_message(900 + len(self.media))
+
+    def _photo_message(self, mid):
+        return ns(message_id=mid, chat_id=self.chat_id, sticker=None, document=None,
+                  photo=[ns(file_id=f"sent{mid}", file_unique_id=f"u{mid}")])
 
     async def reply_photo(self, photo, caption=None):
         return self._sent_media("photo", photo, caption)
@@ -115,7 +119,7 @@ class FakeMsg:
 
     async def reply_media_group(self, media):
         self.media.append(("group", [m.media for m in media], [m.caption for m in media]))
-        return [ns(message_id=950 + i) for i in range(len(media))]
+        return [self._photo_message(950 + i) for i in range(len(media))]
 
 
 def chunk_text(text):

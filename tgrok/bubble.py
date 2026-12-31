@@ -305,16 +305,15 @@ class Bubble:
             return [], ""
         return self.answer_ids, self.finalized.strip()
 
-    async def send_images(self, images: list) -> list[int]:
-        """正文定稿后把 send_image 攒下的图片发出去（回复提问那条消息），返回发出的消息 id（一张图一个）。
+    async def send_images(self, images: list) -> list[Message]:
+        """正文定稿后把工具攒下的图片发出去（回复提问那条消息），返回发出的消息（一张图一条）。
         一张发照片（GIF 发动图），几张发成一组；照片发不出去（尺寸、格式不合 Telegram 要求）时改按文件发。"""
-        ids: list[int] = []
+        sent: list[Message] = []
         try:
             if len(images) > 1 and all(i.mime != "image/gif" for i in images):
                 try:
-                    sent = await self.msg.reply_media_group(
-                        [InputMediaPhoto(i.data, caption=i.caption or None) for i in images])
-                    return [m.message_id for m in sent]
+                    return list(await self.msg.reply_media_group(
+                        [InputMediaPhoto(i.data, caption=i.caption or None) for i in images]))
                 except BadRequest as e:
                     logger.warning("相册发送失败，逐张发：%s", e)
             for image in images:
@@ -328,8 +327,8 @@ class Bubble:
                     ext = image.mime.split("/")[-1].replace("jpeg", "jpg")
                     m = await self.msg.reply_document(image.data, filename=f"image.{ext}",
                                                       caption=image.caption or None)
-                ids.append(m.message_id)
-            return ids
+                sent.append(m)
+            return sent
         except TelegramError as e:
             logger.warning("发送图片失败：%s: %s", type(e).__name__, e)
-            return ids
+            return sent

@@ -188,7 +188,7 @@ STRINGS = {
             "有人在聊这张图、问到它，或者你的回答要靠图里的细节（字、数字、人、是不是 P 的）时，先用 view_image 看原图，"
             "不要只凭那句描述回答，也不要说自己看不到图。"
         ),
-        "view_image_unknown": "（没有这个编号的图片，或者它太早了已经取不到；只能看最近群聊里写了 #编号 的图）",
+        "view_image_unknown": "（没有这个编号的图片，或者它太早了已经取不到；只能用最近群聊和你发图记录里写了 #编号 的图）",
         "view_image_failed": "（下载图片失败：{error}）",
         "view_image_too_many": "（一轮最多看 {n} 张图，其余的下一轮再看）",
         "view_image_attached": "（图片 #{id} 附在下一条消息里）",
@@ -207,6 +207,23 @@ STRINGS = {
             "或者给 query（想要什么样的图），bot 会去搜、挑一张对题的。图片跟在你的回复后面发出：正文照常写，"
             "别在正文里贴图片链接，也别说「我没法发图」。一条回复最多 {n} 张；工具报失败就如实说没找到合适的图。"
         ),
+        "tool_generate_image": "画图: {what}",
+        "tool_edit_image": "改图: {what}",
+        "generate_image_prompt": (
+            "对方要你画图、做图（插画、梗图、表情包、海报、logo）或者改图（换风格、加东西、去东西、几张合成一张）时，"
+            "调用 generate_image，别说自己不会画。要看真实存在的东西长什么样，用 send_image 找真图。\n"
+            "- prompt 写具体：画什么、什么风格、怎么构图、图里要出现的字原样写出来。画图模型看不到群聊，"
+            "群里的梗和角色要写清楚长什么样；角色长相拿不准就先查再画。\n"
+            "- 改图：对方附的图用 use_attached，带 #编号 的图（包括你自己发过的）用 image_ids，并写明哪些地方不要动。"
+            "对方对你画的图不满意，就拿那张图的编号接着改，或者重新画。\n"
+            "- 一次画一张，对方要几张才画几张。生成的图不能当成真实照片或证据，对方问起就直说是画的；"
+            "找不到真图时也别悄悄拿生成的顶替。画失败了照实说原因。"
+        ),
+        "generate_need_prompt": "（generate_image 需要 prompt：写清楚要画什么）",
+        "generate_no_attached": "（这段对话里没有附图。要改群里的图，用 image_ids 给出 # 后面的编号）",
+        "generate_too_many_references": "（参考图最多 {n} 张）",
+        "generate_failed": "（图没画出来：{error}。跟对方照实说；是内容被拒绝的话，可以换个说法再试一次。）",
+        "generate_no_image": "接口没有返回图片",
         "image_kind": "图片",
         "image_check_system": "你在帮人挑图。看图回答问题：只回答一个字「是」或「否」，不要解释。",
         "image_check": "这张图是否符合「{query}」？",
@@ -402,7 +419,7 @@ STRINGS = {
         "stats_empty": "【{name}】没有模型调用",
         "stats_note": "token 以各接口报的为准，没报用量的接口记 0；调研是 omp 研究员的合计。",
         "usage_features": {"reply": "回复", "research": "调研", "search": "搜索", "media": "看视频/听语音",
-                           "memory": "记忆整理", "caption": "群图快读"},
+                           "memory": "记忆整理", "caption": "群图快读", "image": "生成图片"},
         "cmd_memory": "查看本聊天的记忆",
         "cmd_forget": "清空本聊天的记忆；/forget 编号 删掉指定条目",
         "cmd_forgetme": "删掉 bot 记的关于你的一切",
@@ -636,7 +653,8 @@ STRINGS = {
             "edited), look at the original with view_image first instead of going by the description, and don't say "
             "you can't see images."
         ),
-        "view_image_unknown": "(no image with that number, or it's too old to fetch; only images shown with #<id> in the recent chat)",
+        "view_image_unknown": "(no image with that number, or it's too old to fetch; only images shown with #<id> in the "
+                              "recent chat or in the notes about images you sent)",
         "view_image_failed": "(failed to download the image: {error})",
         "view_image_too_many": "(at most {n} images per round; look at the rest next round)",
         "view_image_attached": "(image #{id} is attached in the next message)",
@@ -659,6 +677,28 @@ STRINGS = {
             "the reply as usual, don't paste the image link, and don't say you can't send images. At most {n} per "
             "reply; if the tool fails, say plainly that no suitable image was found."
         ),
+        "tool_generate_image": "Drawing: {what}",
+        "tool_edit_image": "Editing image: {what}",
+        "generate_image_prompt": (
+            "When someone asks you to draw or make an image (illustration, meme, sticker, poster, logo) or to change one "
+            "(restyle, add or remove something, combine several), call generate_image; don't say you can't draw. To "
+            "show what a real thing looks like, find a real picture with send_image.\n"
+            "- Make the prompt specific: subject, style, composition, and any text in the image word for word. The "
+            "image model can't see the chat, so describe in-jokes and characters by how they look; if you aren't sure "
+            "how a character looks, look it up first.\n"
+            "- Editing: use_attached for images they attached, image_ids for images marked #<id> (including ones you "
+            "sent), and say what must stay the same. If they don't like a picture you made, edit it by its number or "
+            "draw it again.\n"
+            "- One picture at a time unless they ask for more. A generated picture is not a real photo or evidence: say "
+            "so when asked, and don't quietly use one when no real picture was found. If it fails, say why."
+        ),
+        "generate_need_prompt": "(generate_image needs a prompt saying what to draw)",
+        "generate_no_attached": "(no images are attached in this conversation; for an image in the chat, pass the number "
+                                "after # in image_ids)",
+        "generate_too_many_references": "(at most {n} reference images)",
+        "generate_failed": "(the picture wasn't made: {error}. Tell them so plainly; if the content was refused, you may "
+                           "rephrase and try once more.)",
+        "generate_no_image": "the API returned no image",
         "image_kind": "image",
         "image_check_system": "You are helping pick an image. Look at it and answer with exactly one word, yes or no.",
         "image_check": "Does this image match \"{query}\"?",
@@ -884,7 +924,7 @@ STRINGS = {
         "stats_note": "Token counts are as reported by each API (0 where none is reported); research is the omp "
                       "researchers' total.",
         "usage_features": {"reply": "Replies", "research": "Research", "search": "Search", "media": "Media",
-                           "memory": "Memory upkeep", "caption": "Image captions"},
+                           "memory": "Memory upkeep", "caption": "Image captions", "image": "Image generation"},
         "cmd_memory": "Show this chat's memory",
         "cmd_forget": "Clear this chat's memory; /forget <number> deletes one entry",
         "cmd_forgetme": "Delete everything the bot remembers about you",

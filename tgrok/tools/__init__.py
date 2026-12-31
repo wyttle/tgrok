@@ -126,6 +126,7 @@ stop_switch: contextvars.ContextVar[StopSwitch | None] = contextvars.ContextVar(
 
 def _registry() -> dict[str, Tool]:
     from .calculate import CalculateTool
+    from .generate_image import GenerateImageTool
     from .recall import RecallTool
     from .remember import RememberTool
     from .remember_slang import RememberSlangTool
@@ -135,7 +136,7 @@ def _registry() -> dict[str, Tool]:
     from .watch import WatchMediaTool
     from .web import OpenUrlTool, WebSearchTool
     tools = [CalculateTool(), RememberSlangTool(), RememberTool(), RecallTool(), ViewImageTool(), WatchMediaTool(),
-             WebSearchTool(), OpenUrlTool(), SendImageTool(), ResearchTool()]
+             WebSearchTool(), OpenUrlTool(), SendImageTool(), GenerateImageTool(), ResearchTool()]
     return {tool.name: tool for tool in tools}
 
 

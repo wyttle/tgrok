@@ -16,6 +16,7 @@ bot 会结合被引用的消息内容，调用你本地的 LLM 模型（或任�
 - **联网搜索**：模型可通过 `web_search` 工具自主联网搜索实时信息再回答、附来源（Tavily / DuckDuckGo / SearXNG / Serper 可选）
 - **计算器**：内置 `calculate` 工具，模型可以用它核对算术、百分比、单位换算和日期推算，不靠心算（无需配置）
 - **发图**：需要给人看图时（对方要图、问长什么样），模型调用 `send_image`，给图片直链（用 `open_url` 读过的网页会列出页面里的图片）或者给关键词让 bot 搜图；搜到的候选图配了 `GEMINI_MEDIA_MODEL` 时先让 Gemini 确认对题，图片跟在文字回复后面发出。下载只走公网地址（每次跳转都重新校验）、必须真是图片、不超过 10MB，一条回复最多 4 张
+- **画图和改图**：配了 `IMAGE_GEN_MODEL` 时，模型用 `generate_image` 按描述画图，或者改对方附的图、群里的图、它自己发过的图；回复 bot 发的图说「改成……」就能接着改
 - **长期记忆**：按聊天分开，精选条目（群笔记和每个人的档案）加可检索的聊天原话，参照 Hermes Agent 和 OpenClaw
 - **梗词典**：弄明白一个梗或隐喻（或者被群友纠正）后会记住真正的意思，下次直接用
 - **流式输出**：回复像打字机一样逐步出现；等待期间进度行显示计时和正在执行的工具，聊天里显示「正在输入」；长生成不会被网关空闲超时掐断
@@ -102,6 +103,7 @@ python bot.py
 | `GEMINI_MEDIA_MODEL` | 看视频、听语音用的 Gemini 模型；没开视觉时图片也交给它看。走 `GEMINI_BASE_URL` / `GEMINI_API_KEY` | （空） |
 | `MEDIA_PREFETCH` | 视频语音一出现就让 Gemini 在后台转述，问到时直接带上 | `true` |
 | `IMAGE_CAPTION_MODEL` | 群图快读：群里每张图一出现就让这个便宜的看图模型一两句话说清是什么，写进最近群聊；有人问到时主模型用 `view_image` 看原图。协议、地址、key 留空沿用备用模型的（`IMAGE_CAPTION_PROTOCOL` / `_BASE_URL` / `_API_KEY` / `_EXTRA_BODY` 可单独设）。留空不快读（图片照样有编号，能用 `view_image` 看） | （空） |
+| `IMAGE_GEN_MODEL` | 生成图片用的模型（如 `gpt-image-2`），走 OpenAI 的 `/images/generations` 和 `/images/edits`。地址、key 留空沿用备用模型的，再没有就沿用主模型的（`IMAGE_GEN_BASE_URL` / `IMAGE_GEN_API_KEY` 可单独设）。留空关闭 | （空） |
 | `GEMINI_HELPER_MODEL` | 记忆整理用的 Gemini 模型；留空沿用 `GEMINI_MEDIA_MODEL` | （空） |
 | `RECENT_CHAT_COUNT` | 提问时附上的最近群聊条数；`0` 关闭 | `15` |
 | `RECENT_CHAT_MINUTES` / `RECENT_CHAT_KEEP` | 每个群留最近 `RECENT_CHAT_KEEP` 条和最近 `RECENT_CHAT_MINUTES` 分钟内的，哪边多按哪边 | `60` / `50` |

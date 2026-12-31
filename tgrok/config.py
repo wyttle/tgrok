@@ -211,6 +211,22 @@ def caption_endpoint() -> LLMEndpoint | None:
     return _endpoint(protocol, IMAGE_CAPTION_MODEL, base, key, IMAGE_CAPTION_EXTRA_BODY, base, key)
 
 
+# ---- 生成图片 ----
+# generate_image 工具用的模型（如 gpt-image-2），走 OpenAI 的 /images/generations 和 /images/edits；留空关闭。
+# 地址、key 留空沿用备用模型的（再没有就沿用主模型的）
+IMAGE_GEN_MODEL = _str("IMAGE_GEN_MODEL")
+IMAGE_GEN_BASE_URL = _url("IMAGE_GEN_BASE_URL")
+IMAGE_GEN_API_KEY = _str("IMAGE_GEN_API_KEY")
+
+
+def image_gen_endpoint() -> LLMEndpoint | None:
+    if not IMAGE_GEN_MODEL:
+        return None
+    base = IMAGE_GEN_BASE_URL or LLM_FALLBACK_BASE_URL or LLM_BASE_URL
+    key = IMAGE_GEN_API_KEY or LLM_FALLBACK_API_KEY or LLM_API_KEY
+    return _endpoint("openai", IMAGE_GEN_MODEL, base, key, None, "", "")
+
+
 # ---- 工具与联网 ----
 SEARCH_MAX_ROUNDS = _int("SEARCH_MAX_ROUNDS", 3)  # 单次回答最多几轮工具调用（所有工具共用）
 # 搜索源：tavily / serper / searxng / duckduckgo，逗号分隔可配多个，并发聚合

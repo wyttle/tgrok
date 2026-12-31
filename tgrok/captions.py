@@ -53,20 +53,26 @@ def photo_entry(m: Message) -> dict | None:
     return media.image_entry(m)
 
 
-def observe(bot, m: Message) -> None:
-    """登记一条群消息里的图片，配了 IMAGE_CAPTION_MODEL 就在后台快读。私聊不用：私聊的图都直接交给主模型。"""
-    if not config.ENABLE_VISION or m.chat.type == "private":
-        return
+def register(bot, m: Message) -> dict | None:
+    """登记一条消息里的图片，之后能按消息 id 取原图；没有图片返回 None。bot 自己发的图也登记，好接着改。"""
     entry = photo_entry(m)
     if entry is None:
-        return
+        return None
     key = (m.chat_id, m.message_id)
     _refs[key] = {**entry, "bot": bot}
     _refs.move_to_end(key)
     while len(_refs) > REFS_KEEP:
         _refs.popitem(last=False)
-    if _caption_adapter() is not None and entry["uid"] not in _jobs:
-        _jobs[entry["uid"]] = asyncio.create_task(_caption(_refs[key]))
+    return _refs[key]
+
+
+def observe(bot, m: Message) -> None:
+    """登记一条群消息里的图片，配了 IMAGE_CAPTION_MODEL 就在后台快读。私聊不用：私聊的图都直接交给主模型。"""
+    if not config.ENABLE_VISION or m.chat.type == "private":
+        return
+    ref = register(bot, m)
+    if ref is not None and _caption_adapter() is not None and ref["uid"] not in _jobs:
+        _jobs[ref["uid"]] = asyncio.create_task(_caption(ref))
         while len(_jobs) > REFS_KEEP:
             _jobs.popitem(last=False)[1].cancel()
 

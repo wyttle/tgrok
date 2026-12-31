@@ -1,21 +1,26 @@
-"""发图：send_image 工具按直链或关键词准备图片，正文定稿后跟着发出；下载时防内网、防假图。"""
+"""发图：send_image 工具按直链或关键词准备图片，generate_image 画图改图，正文定稿后跟着发出；下载时防内网、防假图。"""
+
+import base64
+import json
 
 import httpx
+import openai
 import pytest
 from fakes import HIST, FakeMsg, chunk_text, chunk_tool, run, stream_of, use_model
 
-from tgrok import chat, config, tools, viewer, web
+from tgrok import captions, chat, config, tools, viewer, web
+from tgrok.tools import generate_image
 
 PNG = b"\x89PNG\r\n\x1a\n" + b"\x00" * 32
 
 
-def _two_rounds(args):
+def _two_rounds(*calls, tool="send_image"):
     rounds = []
 
     async def create(history, has_tools):
         rounds.append(list(history))
         if len(rounds) == 1:
-            return stream_of([chunk_tool(0, "send_image", args)])
+            return stream_of([chunk_tool(i, tool, args) for i, args in enumerate(calls)])
         return stream_of([chunk_text("这就是长城")])
 
     use_model(create)
@@ -32,7 +37,7 @@ def test_image_by_url_is_sent_after_the_reply(monkeypatch):
     ids, answer = run(chat.stream_reply(msg, HIST))
     assert msg.sent[0].text == "这就是长城" and msg.media == [("photo", PNG, "八达岭")]
     assert "图片已准备好" in rounds[1][-1]["content"]
-    assert answer.startswith("这就是长城") and "发了 1 张图：八达岭" in answer  # 追问时模型知道发过图
+    assert answer.startswith("这就是长城") and "发了 1 张图：#901 八达岭" in answer  # 追问时模型知道发过图、能按编号取
 
 
 def test_image_by_query_picks_the_first_candidate_gemini_approves(monkeypatch):
@@ -113,6 +118,90 @@ def test_fake_image_and_nothing_found_are_reported_to_the_model(monkeypatch):
     assert not missing.ok and "没找到" in missing.content
     assert not empty.ok
     assert not run(send.run({"url": "https://a.com/x.jpg"}, None)).ok  # 不在回复里：发不了
+
+
+def _image_api(monkeypatch, *responses):
+    """假的图片接口，走真的 OpenAI SDK；依次返回 responses（最后一个重复用），返回收到的请求。"""
+    config.IMAGE_GEN_MODEL = "gpt-image-2"
+    seen = []
+
+    async def handler(request):
+        await request.aread()
+        seen.append(request)
+        return responses[min(len(seen), len(responses)) - 1]
+
+    monkeypatch.setattr(generate_image, "_client", lambda ep: openai.AsyncOpenAI(
+        base_url="https://img.example/v1", api_key="k", max_retries=0,
+        http_client=httpx.AsyncClient(transport=httpx.MockTransport(handler))))
+    return seen
+
+
+def _drawn():
+    return httpx.Response(200, json={"created": 1, "data": [{"b64_json": base64.b64encode(PNG).decode()}]})
+
+
+def test_generated_image_is_sent_and_can_be_edited_by_its_number(monkeypatch):
+    seen = _image_api(monkeypatch, _drawn())
+    _two_rounds({"prompt": "黄色大耳朵鸟", "shape": "landscape"}, tool="generate_image")
+    msg = FakeMsg()
+    ids, answer = run(chat.stream_reply(msg, HIST))
+    assert msg.media == [("photo", PNG, None)] and ids[-1] == 901 and "#901 黄色大耳朵鸟" in answer
+    assert seen[0].url.path == "/v1/images/generations"
+    assert json.loads(seen[0].content) == {"model": "gpt-image-2", "prompt": "黄色大耳朵鸟", "size": "1536x1024"}
+
+    async def sent_photo(ref):
+        assert ref["file_id"] == "sent901"
+        return "data:image/png;base64," + base64.b64encode(PNG + b"first").decode()
+
+    monkeypatch.setattr(captions, "data_url", sent_photo)
+    _two_rounds({"prompt": "改成蓝色", "image_ids": [901]}, tool="generate_image")
+    run(chat.stream_reply(FakeMsg(), HIST + [{"role": "assistant", "content": answer}, {"role": "user", "content": "改"}]))
+    assert seen[1].url.path == "/v1/images/edits" and PNG + b"first" in seen[1].content
+
+
+def test_attached_image_is_edited_and_a_missing_one_is_not_drawn_from_scratch(monkeypatch):
+    seen = _image_api(monkeypatch, _drawn())
+    photo = {"type": "image_url", "image_url": {"url": "data:image/png;base64," + base64.b64encode(PNG + b"mine").decode()}}
+    _two_rounds({"prompt": "加顶帽子", "use_attached": True}, tool="generate_image")
+    run(chat.stream_reply(FakeMsg(), [HIST[0], {"role": "user", "content": [{"type": "text", "text": "加帽子"}, photo]}]))
+    assert seen[0].url.path == "/v1/images/edits" and PNG + b"mine" in seen[0].content
+
+    for args in ({"prompt": "加顶帽子", "use_attached": True}, {"prompt": "加顶帽子", "image_ids": [12345]}):
+        rounds = _two_rounds(args, tool="generate_image")
+        msg = FakeMsg()
+        run(chat.stream_reply(msg, HIST))
+        assert msg.media == [] and "没有" in rounds[1][-1]["content"]
+    assert len(seen) == 1
+
+
+def test_image_api_failures_reach_the_model_without_leaking_the_key(monkeypatch):
+    refused = httpx.Response(400, json={"error": {"message": "blocked by moderation", "code": "moderation_blocked"}})
+    denied = httpx.Response(401, json={"error": {"message": "Incorrect API key provided: sk-secret"}})
+    empty = httpx.Response(200, json={"created": 1, "data": []})
+    _image_api(monkeypatch, refused, denied, empty)
+    for expected in ("blocked by moderation", "HTTP 401", "没有返回图片"):
+        rounds = _two_rounds({"prompt": "x"}, tool="generate_image")
+        msg = FakeMsg()
+        ids, _ = run(chat.stream_reply(msg, HIST))
+        told = rounds[1][-1]["content"]
+        assert expected in told and "sk-secret" not in told
+        assert ids and msg.media == []  # 文字回复照常发
+
+
+def test_no_more_images_are_drawn_than_one_reply_can_carry(monkeypatch):
+    seen = _image_api(monkeypatch, _drawn())
+    _two_rounds(*[{"prompt": f"图{i}"} for i in range(6)], tool="generate_image")
+    msg = FakeMsg()
+    run(chat.stream_reply(msg, HIST))
+    assert len(seen) == 4 and len(msg.media[0][1]) == 4
+
+
+def test_image_model_link_is_downloaded_through_the_checked_path(monkeypatch):
+    _image_api(monkeypatch, httpx.Response(200, json={"created": 1, "data": [{"url": "http://127.0.0.1/a.png"}]}))
+    rounds = _two_rounds({"prompt": "x"}, tool="generate_image")
+    msg = FakeMsg()
+    run(chat.stream_reply(msg, HIST))
+    assert msg.media == [] and "没画出来" in rounds[1][-1]["content"]  # 内网地址不下载
 
 
 def test_fetch_image_refuses_redirects_into_the_private_network(monkeypatch):
